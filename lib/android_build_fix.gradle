@@ -1,0 +1,26 @@
+// android/build.gradle
+// Thay thế nội dung buildscript/dependencies nếu có classpath cũ:
+
+buildscript {
+    ext.kotlin_version = '1.9.22'
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.3.2'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// Nếu vẫn lỗi Jetifier, thêm vào android/gradle.properties:
+// android.enableJetifier=false
+// android.useAndroidX=true
