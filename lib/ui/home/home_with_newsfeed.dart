@@ -1,704 +1,520 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../core/theme/modern_theme.dart';
+import '../../data/models/feed_item_model.dart';
 import '../../logic/auth_provider.dart';
 import '../../logic/feed_provider.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
-
-import 'feed_card.dart';
-import '../widgets/skeleton_loader.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:geolocator/geolocator.dart';
-import '../../core/utils/image_helper.dart';
-import '../../logic/court_provider.dart';
-import '../../logic/match_provider.dart';
-import '../widgets/empty_state.dart';
-import '../../data/models/feed_item_model.dart';
-import '../../data/models/court_model.dart';
+import 'legacy_feed_widgets.dart';
 
 class HomeWithNewsfeed extends StatefulWidget {
   const HomeWithNewsfeed({super.key});
+
+  static const bool useMockFeed = false;
+
   @override
   State<HomeWithNewsfeed> createState() => _HomeWithNewsfeedState();
 }
 
 class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
-  final _postCtrl = TextEditingController();
-  final _scrollCtrl = ScrollController();
-  bool _composerExpanded = false;
-  String? _pendingImageUrl;
-  String? _pendingThumbUrl;
-  String? _pendingFeedUrl;
-  bool _uploadingImage = false;
+  String? _lastRequestedUserId;
+
+  bool _isUsableUserId(String? value) {
+    final String normalized = (value ?? '').trim().toLowerCase();
+    return normalized.isNotEmpty && normalized != 'null';
+  }
 
   @override
-  void initState() {
-    super.initState();
-    _scrollCtrl.addListener(_onScroll);
-    Future.microtask(() {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final String? userId = Provider.of<AuthProvider>(context).user?.id;
+    debugPrint('[HomeWithNewsfeed] current user id: ${userId ?? 'null'}');
+
+    if (!HomeWithNewsfeed.useMockFeed && !_isUsableUserId(userId)) {
+      return;
+    }
+
+    if (_lastRequestedUserId == userId) {
+      return;
+    }
+    _lastRequestedUserId = userId;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      context.read<FeedProvider>().loadFeed();
-      final uid = context.read<AuthProvider>().user?.id;
-      if (uid != null) context.read<FeedProvider>().loadLikeStatus(uid);
+      context.read<FeedProvider>().loadFeed(
+            useMockFeed: HomeWithNewsfeed.useMockFeed,
+            forceRefresh:
+                false, // cache layer decides: serve instantly or fetch
+          );
     });
   }
 
-  void _onScroll() {
-    if (_scrollCtrl.position.pixels >=
-        _scrollCtrl.position.maxScrollExtent - 300) {
-      context.read<FeedProvider>().loadMore();
-    }
+  Future<void> _retry() {
+    return context.read<FeedProvider>().refreshFeed(
+          useMockFeed: HomeWithNewsfeed.useMockFeed,
+        );
   }
 
-  @override
-  void dispose() {
-    _postCtrl.dispose();
-    _scrollCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickImage() async {
-    try {
-      final file = await ImagePicker()
-          .pickImage(source: ImageSource.gallery, imageQuality: 80);
-      if (file == null) return;
-      setState(() => _uploadingImage = true);
-      // Generate Feed & Thumbnail
-      final feedBytes = await ImageHelper.resizePostImage(file);
-      final thumbBytes = await ImageHelper.resizeThumbnail(file);
-
-      if (feedBytes == null || thumbBytes == null) {
-        throw 'Compression failed. Please try another image.';
-      }
-
-      // Check limit (5MB)
-      if (!ImageHelper.isWithinLimit(feedBytes, limitMb: 5)) {
-        throw 'Image too large. Please choose a smaller photo.';
-      }
-
-      String ext = 'jpg'; // We use jpeg for compressed
-      final uid = context.read<AuthProvider>().user?.id ?? 'anon';
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-
-      final feedPath = 'posts/$uid/feed/$timestamp.$ext';
-      final thumbPath = 'posts/$uid/thumb/$timestamp.$ext';
-
-      // Parallel upload
-      await Future.wait([
-        Supabase.instance.client.storage.from('post-images').uploadBinary(
-            feedPath, feedBytes,
-            fileOptions:
-                const FileOptions(upsert: true, contentType: 'image/jpeg')),
-        Supabase.instance.client.storage.from('post-images').uploadBinary(
-            thumbPath, thumbBytes,
-            fileOptions:
-                const FileOptions(upsert: true, contentType: 'image/jpeg')),
-      ]);
-
-      final feedUrl = Supabase.instance.client.storage
-          .from('post-images')
-          .getPublicUrl(feedPath);
-      final thumbUrl = Supabase.instance.client.storage
-          .from('post-images')
-          .getPublicUrl(thumbPath);
-
-      if (mounted) {
-        setState(() {
-          _pendingImageUrl = feedUrl; // fallback
-          _pendingFeedUrl = feedUrl;
-          _pendingThumbUrl = thumbUrl;
-          _uploadingImage = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('[Feed] upload error: $e');
-      if (mounted) {
-        setState(() => _uploadingImage = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(e.toString()), backgroundColor: ModernTheme.error));
-      }
-    }
-  }
-
-  Future<void> _submitPost() async {
-    final text = _postCtrl.text.trim();
-    if (text.isEmpty && _pendingImageUrl == null) return;
-    if (text.length > 280) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Post is too long (max 280 chars)'),
-          backgroundColor: ModernTheme.error));
+  Future<void> _openCreatePostComposer() async {
+    final auth = context.read<AuthProvider>();
+    final String userId = auth.user?.id.trim() ?? '';
+    if (!_isUsableUserId(userId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Vui l\u00f2ng \u0111\u0103ng nh\u1eadp \u0111\u1ec3 t\u1ea1o b\u00e0i vi\u1ebft.',
+          ),
+        ),
+      );
       return;
     }
-    final uid = context.read<AuthProvider>().user?.id;
-    if (uid == null) return;
-    final error = await context.read<FeedProvider>().createPost(
-          userId: uid,
-          content: text,
-          imageUrl: _pendingImageUrl,
-          thumbnailUrl: _pendingThumbUrl,
-          feedImageUrl: _pendingFeedUrl,
-        );
-    if (!mounted) return;
-    if (error == null) {
-      _postCtrl.clear();
-      setState(() {
-        _composerExpanded = false;
-        _pendingImageUrl = null;
-        _pendingThumbUrl = null;
-        _pendingFeedUrl = null;
-      });
-      HapticFeedback.lightImpact();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Failed to post: $error'),
-          backgroundColor: ModernTheme.error));
-    }
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final auth = context.watch<AuthProvider>();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final FeedProvider feedProvider = context.read<FeedProvider>();
+    final TextEditingController controller = TextEditingController();
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
 
-    return Consumer<FeedProvider>(
-      builder: (ctx, feed, _) => Scaffold(
-        backgroundColor: ModernTheme.bg_(context),
-        floatingActionButton: auth.user != null && !_composerExpanded
-            ? _ComposeFAB(onTap: () {
-                setState(() => _composerExpanded = true);
-                _scrollCtrl.animateTo(0,
-                    duration: const Duration(milliseconds: 350),
-                    curve: Curves.easeOutCubic);
-              })
-            : null,
-        body: RefreshIndicator(
-          color: ModernTheme.brand,
-          backgroundColor: isDark ? ModernTheme.surfaceD2 : Colors.white,
-          onRefresh: () async {
-            await feed.loadFeed();
-            if (!mounted) return;
-            final uid = auth.user?.id;
-            if (uid != null) await feed.loadLikeStatus(uid);
-          },
-          child: CustomScrollView(
-            controller: _scrollCtrl,
-            slivers: [
-              // ── Composer ─────────────────────────────────────
-              if (auth.user != null)
-                SliverToBoxAdapter(
-                  child: _Composer(
-                    ctrl: _postCtrl,
-                    expanded: _composerExpanded,
-                    user: auth.user!,
-                    pendingImageUrl: _pendingImageUrl,
-                    uploadingImage: _uploadingImage,
-                    isDark: isDark,
-                    onTap: () => setState(() => _composerExpanded = true),
-                    onPickImage: _pickImage,
-                    onRemoveImage: () =>
-                        setState(() => _pendingImageUrl = null),
-                    onSubmit: _submitPost,
-                    onCancel: () => setState(() {
-                      _composerExpanded = false;
-                      _postCtrl.clear();
-                      _pendingImageUrl = null;
-                    }),
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        bool isSubmitting = false;
+
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setSheetState) {
+            Future<void> submit() async {
+              final String content = controller.text.trim();
+              if (content.isEmpty || isSubmitting) {
+                return;
+              }
+
+              setSheetState(() => isSubmitting = true);
+              final String? error = await feedProvider.createPost(
+                userId: userId,
+                content: content,
+              );
+
+              if (!mounted) {
+                return;
+              }
+
+              if (error != null) {
+                setSheetState(() => isSubmitting = false);
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Kh\u00f4ng th\u1ec3 t\u1ea1o b\u00e0i vi\u1ebft: $error',
+                    ),
                   ),
-                ),
+                );
+                return;
+              }
 
-              // ── Quick Booking Card ───────────────────────────
-              if (auth.user != null)
-                SliverToBoxAdapter(
-                  child: _QuickBookingCard(isDark: isDark),
+              Navigator.of(sheetContext).pop();
+              messenger.showSnackBar(
+                const SnackBar(
+                  content: Text('\u0110\u00e3 t\u1ea1o b\u00e0i vi\u1ebft.'),
                 ),
+              );
+              await _retry();
+            }
 
-              // ── Loading skeletons ─────────────────────────────
-              if (feed.isLoading && feed.feedItems.isEmpty)
-                SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (_, __) => const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        child: SkeletonFeedCard()),
-                    childCount: 3,
-                  ),
+            final EdgeInsets inset = EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom);
+
+            return Padding(
+              padding: inset,
+              child: Container(
+                margin: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
                 ),
-
-              // ── Error ─────────────────────────────────────────
-              if (feed.error != null && feed.feedItems.isEmpty)
-                SliverFillRemaining(
-                  child: EmptyState(
-                    icon: Icons.cloud_off_rounded,
-                    title: AppLocalizations.of(context)!.couldNotLoadFeed,
-                    subtitle: AppLocalizations.of(context)!.checkConnection,
-                    actionLabel: AppLocalizations.of(context)!.retry,
-                    onAction: feed.loadFeed,
-                  ),
-                ),
-
-              // ── Empty ─────────────────────────────────────────
-              if (!feed.isLoading &&
-                  feed.feedItems.isEmpty &&
-                  feed.error == null)
-                SliverFillRemaining(
-                  child: EmptyState(
-                    icon: Icons.dynamic_feed_rounded,
-                    title: AppLocalizations.of(context)!.nothingHereYet,
-                    subtitle: AppLocalizations.of(context)!.beTheFirstToPost,
-                    actionLabel: auth.user != null ? AppLocalizations.of(context)!.writeAPost : null,
-                    onAction: auth.user != null
-                        ? () => setState(() => _composerExpanded = true)
-                        : null,
-                  ),
-                ),
-
-              // ── Feed cards ────────────────────────────────────
-              SliverPadding(
-                padding: const EdgeInsets.only(bottom: 100),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (_, i) {
-                      if (i >= feed.feedItems.length) {
-                        if (feed.isLoadingMore) {
-                          return const Padding(
-                              padding: EdgeInsets.all(20),
-                              child: Center(
-                                  child: CircularProgressIndicator(
-                                      color: ModernTheme.brand,
-                                      strokeWidth: 2)));
-                        }
-                        if (!feed.hasMore && feed.feedItems.isNotEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24),
-                            child: Center(
-                                child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                  Icon(Icons.check_circle_outline_rounded,
-                                      size: 15, color: Colors.grey.shade400),
-                                  const SizedBox(width: 6),
-                                  Text(AppLocalizations.of(context)!.allCaughtUp,
-                                      style: TextStyle(
-                                          color: Colors.grey.shade400,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500)),
-                                ])),
-                          );
-                        }
-                        return const SizedBox.shrink();
-                      }
-                      return FeedCard(
-                        item: feed.feedItems[i],
-                        currentUserId: auth.user?.id,
-                        isDark: isDark,
-                      );
-                    },
-                    childCount: feed.feedItems.length + 1,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'T\u1ea1o b\u00e0i vi\u1ebft',
+                      style: TextStyle(
+                        color: ModernTheme.textPremiumDark,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: controller,
+                      maxLines: 5,
+                      minLines: 4,
+                      textInputAction: TextInputAction.newline,
+                      decoration: InputDecoration(
+                        hintText:
+                            'B\u1ea1n mu\u1ed1n chia s\u1ebb \u0111i\u1ec1u g\u00ec?',
+                        filled: true,
+                        fillColor: ModernTheme.ivory,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: isSubmitting ? null : submit,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: ModernTheme.mossGreen,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(
+                          isSubmitting
+                              ? '\u0110ang \u0111\u0103ng...'
+                              : '\u0110\u0103ng b\u00e0i',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            );
+          },
+        );
+      },
+    );
+
+    controller.dispose();
+  }
+
+  List<Widget> _buildFeedChildren(_FeedViewState feed) {
+    // ── DIAGNOSTIC: log every build decision ─────────────────────────────────
+    debugPrint(
+      '[HWN] _buildFeedChildren → '
+      'isLoading=${feed.isLoading} hasLoaded=${feed.hasLoaded} '
+      'items=${feed.items.length} error=${feed.error} '
+      'usingMock=${feed.usingMockFallback}',
+    );
+    // ─────────────────────────────────────────────────────────────────────────
+    final AuthProvider auth = context.read<AuthProvider>();
+    final List<Widget> children = <Widget>[
+      QuickBookingBanner(
+        key: const ValueKey<String>('quick_booking_banner'),
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Quick booking is ready.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        },
+      ),
+      CreatePostHeader(
+        key: const ValueKey<String>('create_post_header'),
+        avatarUrl: auth.user?.photoUrl,
+        placeholder: 'Ban dang nghi gi?',
+        onTap: () {
+          _openCreatePostComposer();
+        },
+      ),
+    ];
+
+    if (feed.error != null) {
+      children.add(
+        _FeedMessageCard(
+          key: const ValueKey<String>('feed_error'),
+          icon: Icons.cloud_off_rounded,
+          title: feed.usingMockFallback
+              ? 'Feed unavailable. Showing fallback posts.'
+              : (feed.error ?? 'Feed unavailable.'),
+          actionLabel: 'Retry',
+          onPressed: _retry,
+        ),
+      );
+    }
+
+    if (feed.isLoading && !feed.hasLoaded && feed.items.isEmpty) {
+      children.addAll(
+        List<Widget>.generate(
+          3,
+          (int index) => _FeedSkeletonCard(
+            key: ValueKey<String>('feed_loading_$index'),
+          ),
+        ),
+      );
+      return children;
+    }
+
+    if (!feed.isLoading && feed.items.isEmpty) {
+      children.add(
+        _FeedMessageCard(
+          key: const ValueKey<String>('feed_empty'),
+          icon: Icons.dynamic_feed_outlined,
+          title:
+              'Ch\u01b0a c\u00f3 b\u00e0i \u0111\u0103ng n\u00e0o. H\u00e3y l\u00e0 ng\u01b0\u1eddi \u0111\u1ea7u ti\u00ean chia s\u1ebb!',
+          actionLabel: 'T\u1ea1o b\u00e0i vi\u1ebft',
+          onPressed: _openCreatePostComposer,
+        ),
+      );
+      return children;
+    }
+
+    children.addAll(
+      feed.items.map(
+        (FeedItem item) => Container(
+          key: ValueKey<String>('post_${item.id}'),
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.authorName,
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 8),
+              Text(item.content ?? '', style: const TextStyle(fontSize: 14)),
             ],
           ),
         ),
       ),
     );
-  }
-}
 
-// ── Compose FAB ───────────────────────────────────────────────────
-class _ComposeFAB extends StatefulWidget {
-  final VoidCallback onTap;
-  const _ComposeFAB({required this.onTap});
-  @override
-  State<_ComposeFAB> createState() => _ComposeFABState();
-}
-
-class _ComposeFABState extends State<_ComposeFAB>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _ctrl;
-  late Animation<double> _scale;
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 500));
-    _scale = CurvedAnimation(parent: _ctrl, curve: Curves.elasticOut);
-    Future.delayed(const Duration(milliseconds: 400), () {
-      if (mounted) _ctrl.forward();
-    });
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ScaleTransition(
-        scale: _scale,
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: ModernTheme.brandGradient,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: ModernTheme.glowShadow(ModernTheme.brand),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(16),
-              child: const Padding(
-                padding: EdgeInsets.all(14),
-                child: Icon(Icons.edit_outlined, color: Colors.white, size: 22),
-              ),
-            ),
+    if (feed.isLoadingMore) {
+      children.add(
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Center(
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ),
       );
-}
-
-// ── Composer ──────────────────────────────────────────────────────
-class _Composer extends StatelessWidget {
-  final TextEditingController ctrl;
-  final bool expanded, uploadingImage, isDark;
-  final dynamic user;
-  final String? pendingImageUrl;
-  final VoidCallback onTap, onSubmit, onCancel, onPickImage, onRemoveImage;
-  const _Composer({
-    required this.ctrl,
-    required this.expanded,
-    required this.uploadingImage,
-    required this.isDark,
-    required this.user,
-    this.pendingImageUrl,
-    required this.onTap,
-    required this.onSubmit,
-    required this.onCancel,
-    required this.onPickImage,
-    required this.onRemoveImage,
-  });
-
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-        decoration: BoxDecoration(
-          color: ModernTheme.surface(context),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: ModernTheme.cardShadow,
-          border: Border.all(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.06)
-                : const Color(0xFFE2E8F0),
-          ),
-        ),
-        padding: const EdgeInsets.all(14),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundImage: user.photoUrl != null
-                  ? NetworkImage(user.photoUrl!)
-                  : null,
-              backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.1),
-              child: user.photoUrl == null
-                  ? Text(
-                      user.displayName != null && user.displayName!.isNotEmpty
-                          ? user.displayName![0].toUpperCase()
-                          : '?',
-                      style: const TextStyle(
-                          color: ModernTheme.accentGreen,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14))
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: expanded
-                  ? TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      maxLines: 4,
-                      minLines: 2,
-                      style: TextStyle(
-                          color: ModernTheme.text(context),
-                          fontSize: 15,
-                          height: 1.45),
-                      decoration: InputDecoration(
-                        hintText: AppLocalizations.of(context)!.whatsHappening,
-                        hintStyle: TextStyle(
-                            color: ModernTheme.textGray(context), fontSize: 15),
-                        border: InputBorder.none,
-                        filled: false,
-                        contentPadding: EdgeInsets.zero,
-                        isDense: true,
-                      ),
-                    )
-                  : GestureDetector(
-                      onTap: onTap,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.05)
-                              : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : const Color(0xFFE2E8F0)),
-                        ),
-                        child: Text(AppLocalizations.of(context)!.whatsOnYourMind,
-                            style: TextStyle(
-                                color: ModernTheme.textGray(context),
-                                fontSize: 14)),
-                      ),
-                    ),
-            ),
-          ]),
-
-          // Image preview
-          if (pendingImageUrl != null) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(alignment: Alignment.topRight, children: [
-                CachedNetworkImage(
-                  imageUrl: pendingImageUrl!,
-                  height: 160,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  placeholder: (_, __) =>
-                      Container(color: Colors.grey.withValues(alpha: 0.1)),
-                ),
-                GestureDetector(
-                  onTap: onRemoveImage,
-                  child: Container(
-                    margin: const EdgeInsets.all(6),
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.6),
-                        shape: BoxShape.circle),
-                    child: const Icon(Icons.close_rounded,
-                        color: Colors.white, size: 14),
-                  ),
-                ),
-              ]),
-            ),
-          ],
-
-          if (expanded) ...[
-            const SizedBox(height: 10),
-            Row(children: [
-              // Image pick
-              _ComposerAction(
-                icon: Icons.image_outlined,
-                color: Colors.blue,
-                active: pendingImageUrl != null,
-                loading: uploadingImage,
-                onTap: uploadingImage ? null : onPickImage,
-              ),
-              const Spacer(),
-              // Char counter
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: ctrl,
-                builder: (_, val, __) {
-                  final count = val.text.length;
-                  final near = count > 240;
-                  final over = count > 280;
-                  return TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: count / 280.0),
-                    duration: const Duration(milliseconds: 200),
-                    builder: (_, pct, __) => SizedBox(
-                      width: 26,
-                      height: 26,
-                      child: Stack(alignment: Alignment.center, children: [
-                        CircularProgressIndicator(
-                          value: pct.clamp(0, 1),
-                          strokeWidth: 2.5,
-                          backgroundColor: Colors.grey.withValues(alpha: 0.2),
-                          valueColor: AlwaysStoppedAnimation(over
-                              ? ModernTheme.error
-                              : near
-                                  ? ModernTheme.warning
-                                  : ModernTheme.brand),
-                        ),
-                        if (near)
-                          Text('${280 - count}',
-                              style: TextStyle(
-                                  fontSize: 8,
-                                  color: over
-                                      ? ModernTheme.error
-                                      : ModernTheme.warning,
-                                  fontWeight: FontWeight.w700)),
-                      ]),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(width: 8),
-              // Cancel
-              TextButton(
-                onPressed: onCancel,
-                style: TextButton.styleFrom(
-                    foregroundColor: ModernTheme.textGray(context),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 36)),
-                child: Text(AppLocalizations.of(context)!.cancel),
-              ),
-              const SizedBox(width: 6),
-              // Post
-              FilledButton.icon(
-                onPressed: onSubmit,
-                icon: const Icon(Icons.send_rounded, size: 15),
-                label: Text(AppLocalizations.of(context)!.post,
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                style: FilledButton.styleFrom(
-                    backgroundColor: ModernTheme.brand,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 0)),
-              ),
-            ]),
-          ],
-        ]),
-      );
-}
-
-class _ComposerAction extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final bool active, loading;
-  final VoidCallback? onTap;
-  const _ComposerAction(
-      {required this.icon,
-      required this.color,
-      required this.active,
-      required this.loading,
-      this.onTap});
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: active ? color.withValues(alpha: 0.12) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: loading
-              ? Padding(
-                  padding: const EdgeInsets.all(8),
-                  child:
-                      CircularProgressIndicator(strokeWidth: 2, color: color))
-              : Icon(icon,
-                  size: 20,
-                  color: active ? color : ModernTheme.textGray(context)),
-        ),
-      );
-}
-
-
-// ── Quick Booking Card ──────────────────────────────────────────
-class _QuickBookingCard extends StatelessWidget {
-  final bool isDark;
-  const _QuickBookingCard({required this.isDark});
-
-  Future<Court?> _getRecommendation(BuildContext context) async {
-    try {
-      Position? pos;
-      try {
-        pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 2))
-        );
-      } catch (_) {}
-      
-      if (!context.mounted) return null;
-      
-      final matches = context.read<MatchProvider>().myMatches;
-      final lastMatch = matches.where((m) => m.status == 'completed').firstOrNull;
-      
-      return await context.read<CourtProvider>().getRecommendedCourt(
-        pos?.latitude, 
-        pos?.longitude,
-        lastPlayedMatch: lastMatch,
-      );
-    } catch (_) {
-      return null;
+    } else {
+      children.add(const SizedBox(height: 4));
     }
+
+    return children;
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Court?>(
-      future: _getRecommendation(context),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData || snapshot.data == null) return const SizedBox.shrink();
-        final court = snapshot.data!;
+    return Consumer<FeedProvider>(
+      builder: (BuildContext context, FeedProvider provider, _) {
+        final items = provider.feedItems;
+        debugPrint('[HWN] TEST BUILD → items=${items.length}');
 
         return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            gradient: ModernTheme.brandGradient,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: ModernTheme.glowShadow(ModernTheme.brand),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Đang mở lịch đặt sân tại ${court.name}...'))
-                );
-              },
-              borderRadius: BorderRadius.circular(20),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.2),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 24),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          AppLocalizations.of(context)!.quickBooking,
-                          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1),
-                        ),
-                        Text(
-                          court.name,
-                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          'Sân gần nhất · ${court.address}',
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 16),
-                ]),
-              ),
-            ),
+          color: const Color(0xFFF5F5DC),
+          child: ListView.builder(
+            padding: const EdgeInsets.only(top: 80),
+            itemCount: items.length,
+            itemBuilder: (context, index) {
+              debugPrint('[HWN] itemBuilder i=${index + 1} → Post chuẩn user');
+              return PostCard(item: items[index]);
+            },
           ),
         );
       },
+    );
+  }
+}
+
+@immutable
+class _FeedViewState {
+  const _FeedViewState({
+    required this.items,
+    required this.isLoading,
+    required this.isLoadingMore,
+    required this.hasLoaded,
+    required this.usingMockFallback,
+    required this.error,
+  });
+
+  final List<FeedItem> items;
+  final bool isLoading;
+  final bool isLoadingMore;
+  final bool hasLoaded;
+  final bool usingMockFallback;
+  final String? error;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _FeedViewState) return false;
+    if (other.isLoading != isLoading) return false;
+    if (other.isLoadingMore != isLoadingMore) return false;
+    if (other.hasLoaded != hasLoaded) return false;
+    if (other.usingMockFallback != usingMockFallback) return false;
+    if (other.error != error) return false;
+    if (other.items.length != items.length) return false;
+    // Compare first+last item IDs — catches page changes and list replacements
+    // without iterating the full list on every build.
+    if (items.isNotEmpty) {
+      if (other.items.first.id != items.first.id) return false;
+      if (other.items.last.id != items.last.id) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        items,
+        isLoading,
+        isLoadingMore,
+        hasLoaded,
+        usingMockFallback,
+        error,
+      );
+}
+
+class _FeedMessageCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle = '';
+  final String actionLabel;
+  final Future<void> Function() onPressed;
+
+  const _FeedMessageCard({
+    required this.icon,
+    required this.title,
+    required this.actionLabel,
+    required this.onPressed,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final String safeSubtitle = subtitle ?? '';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ModernTheme.ivory,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: ModernTheme.goldAccent.withValues(alpha: 0.18),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, color: ModernTheme.mossGreen),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: ModernTheme.textPremiumDark,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (safeSubtitle.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text(
+                    safeSubtitle,
+                    style: const TextStyle(
+                      color: ModernTheme.text500,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: onPressed,
+                  child: Text(actionLabel),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FeedSkeletonCard extends StatelessWidget {
+  const _FeedSkeletonCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ModernTheme.ivory,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: ModernTheme.goldAccent.withValues(alpha: 0.18),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: ModernTheme.text300.withValues(alpha: 0.25),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    _skeletonLine(width: 120),
+                    const SizedBox(height: 6),
+                    _skeletonLine(width: 80),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _skeletonLine(width: double.infinity),
+          const SizedBox(height: 6),
+          _skeletonLine(width: 220),
+          const SizedBox(height: 12),
+          Container(
+            height: 180,
+            decoration: BoxDecoration(
+              color: ModernTheme.text300.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _skeletonLine({required double width}) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        width: width,
+        height: 12,
+        decoration: BoxDecoration(
+          color: ModernTheme.text300.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
     );
   }
 }
