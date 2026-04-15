@@ -1,9 +1,12 @@
-import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:geolocator/geolocator.dart';
 import '../data/models/match_model.dart';
+import '../core/utils/proximity_helper.dart';
 import '../../utils/tier_helper.dart';
 import 'notification_provider.dart';
 import '../core/services/app_sound_service.dart';
+import '../core/services/table_availability.dart';
+import 'package:flutter/foundation.dart';
 
 class MatchProvider extends ChangeNotifier {
   final _supabase = Supabase.instance.client;
@@ -14,28 +17,101 @@ class MatchProvider extends ChangeNotifier {
   String? _error;
   RealtimeChannel? _matchesSubscription;
 
+  // Proximity State
+  Position? _currentPosition;
+  double? _discoveryRadius; // null, 5, 10, 20
+  bool _isLocationLoading = false;
+
+  Position? get currentPosition => _currentPosition;
+  double? get discoveryRadius => _discoveryRadius;
+  bool get isLocationLoading => _isLocationLoading;
+
   List<MatchModel> get openMatches => _openMatches;
   List<MatchModel> get myMatches => _myMatches;
   bool get isLoading => _isLoading;
   bool get isSimulatingDispute => _isSimulatingDispute;
   String? get error => _error;
 
+  String _openMatchesSelect({required bool includePlayers}) {
+    final playersPart = includePlayers
+        ? ', match_players(*, profiles(display_name, avatar_url))'
+        : '';
+    return '*, profiles!matches_host_id_fkey(display_name), courts!inner(id, name, image_url, latitude, longitude, owner_id)$playersPart, match_results(team_a_score, team_b_score, sets_played)';
+  }
+
+  String _myMatchesSelect({required bool includePlayers}) {
+    final playersPart = includePlayers
+        ? ', match_players(*, profiles(display_name, avatar_url))'
+        : '';
+    return '*, profiles!matches_host_id_fkey(display_name), courts(id, name, image_url, latitude, longitude, owner_id)$playersPart, match_results(team_a_score, team_b_score, sets_played)';
+  }
+
+  // ── Proximity Actions ──────────────────────────────────────────
+
+  Future<void> initLocation() async {
+    if (_isLocationLoading) return;
+    _isLocationLoading = true;
+    notifyListeners();
+    try {
+      final pos = await ProximityHelper.determinePosition();
+      _currentPosition = pos;
+    } finally {
+      _isLocationLoading = false;
+      notifyListeners();
+    }
+  }
+
+  void setDiscoveryRadius(double? radius) {
+    _discoveryRadius = radius;
+    notifyListeners();
+  }
+
   Future<void> loadOpenMatches({String? ownerId}) async {
     _isLoading = true;
     notifyListeners();
     try {
-      var query = _supabase.from('matches').select(
-          '*, profiles!matches_host_id_fkey(display_name), courts!inner(*), match_players(user_id), match_results(team_a_score, team_b_score, sets_played)');
+      final includePlayers = !TableAvailability.isDisabled('match_players');
+      var query = _supabase
+          .from('matches')
+          .select(_openMatchesSelect(includePlayers: includePlayers));
       
       if (ownerId != null) {
         query = query.eq('courts.owner_id', ownerId);
       }
       
-      final data = await query
-          .inFilter('status', ['open', 'full', 'in_progress', 'disputed', 'pending_confirmation'])
-          .order('match_time', ascending: true)
-          .limit(30);
-      _openMatches = (data as List).map((j) => MatchModel.fromJson(j)).toList();
+      try {
+        final data = await query
+            .inFilter('status', [
+              'open',
+              'full',
+              'in_progress',
+              'disputed',
+              'pending_confirmation'
+            ])
+            .order('match_time', ascending: true)
+            .limit(30);
+        _openMatches = (data as List).map((j) => MatchModel.fromJson(j)).toList();
+      } catch (e) {
+        if (includePlayers &&
+            TableAvailability.markMissingIfNeeded(e, 'match_players')) {
+          final fallback = await _supabase
+              .from('matches')
+              .select(_openMatchesSelect(includePlayers: false))
+              .inFilter('status', [
+                'open',
+                'full',
+                'in_progress',
+                'disputed',
+                'pending_confirmation'
+              ])
+              .order('match_time', ascending: true)
+              .limit(30);
+          _openMatches =
+              (fallback as List).map((j) => MatchModel.fromJson(j)).toList();
+        } else {
+          rethrow;
+        }
+      }
     } catch (e) {
       _error = e.toString();
       debugPrint('[Match] loadOpen: $e');
@@ -47,29 +123,34 @@ class MatchProvider extends ChangeNotifier {
 
   Future<void> loadMyMatches(String userId) async {
     try {
+      final includePlayers = !TableAvailability.isDisabled('match_players');
       final hosted = await _supabase
           .from('matches')
-          .select(
-              '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id), match_results(team_a_score, team_b_score, sets_played)')
+          .select(_myMatchesSelect(includePlayers: includePlayers))
           .eq('host_id', userId)
           .order('created_at', ascending: false)
           .limit(20);
 
-      final joinedRows = await _supabase
-          .from('match_players')
-          .select('match_id')
-          .eq('user_id', userId);
-
-      final matchIds =
-          (joinedRows as List).map((r) => r['match_id'] as String).toList();
       List<dynamic> joined = [];
-      if (matchIds.isNotEmpty) {
-        joined = await _supabase
-            .from('matches')
-            .select(
-                '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id), match_results(team_a_score, team_b_score, sets_played)')
-            .inFilter('id', matchIds)
-            .order('created_at', ascending: false);
+      if (!TableAvailability.isDisabled('match_players')) {
+        try {
+          final joinedRows = await _supabase
+              .from('match_players')
+              .select('match_id')
+              .eq('user_id', userId);
+
+          final matchIds =
+              (joinedRows as List).map((r) => r['match_id'] as String).toList();
+          if (matchIds.isNotEmpty) {
+            joined = await _supabase
+                .from('matches')
+                .select(_myMatchesSelect(includePlayers: includePlayers))
+                .inFilter('id', matchIds)
+                .order('created_at', ascending: false);
+          }
+        } catch (e) {
+          TableAvailability.markMissingIfNeeded(e, 'match_players');
+        }
       }
 
       final all = [...(hosted as List), ...joined];
@@ -89,8 +170,24 @@ class MatchProvider extends ChangeNotifier {
     required String hostId,
     String? courtId,
     required DateTime matchTime,
+    String? title,
+    String? matchType,
+    String? skillLevel,
+    String? notes,
+    String? imageUrl,
+    int capacity = 2,
+    double pricePerSlot = 0.0,
   }) async {
+
     try {
+      // Role Guard: Player cannot create matches
+      final user = _supabase.auth.currentUser;
+      final role = (user?.userMetadata?['role'] as String?)?.toLowerCase().trim() ?? 'player';
+      if (role == 'player') {
+        debugPrint('[MatchProvider] Unauthorized createMatch attempt by player $hostId');
+        return false;
+      }
+
       final data = await _supabase
           .from('matches')
           .insert({
@@ -98,67 +195,286 @@ class MatchProvider extends ChangeNotifier {
             'court_id': courtId,
             'match_time': matchTime.toIso8601String(),
             'status': 'open',
+            'capacity': capacity,
+            'price_per_slot': pricePerSlot,
+            'metadata': {
+              'title': title,
+              'match_type': matchType,
+              'skill_level': skillLevel,
+              'notes': notes,
+              if (imageUrl != null) 'image_url': imageUrl,
+            },
           })
+
           .select()
           .single();
-      await _supabase
-          .from('match_players')
-          .insert({'match_id': data['id'], 'user_id': hostId});
+
+      if (!TableAvailability.isDisabled('match_players')) {
+        try {
+          await _supabase
+              .from('match_players')
+              .insert({'match_id': data['id'], 'user_id': hostId});
+        } catch (e) {
+          TableAvailability.markMissingIfNeeded(e, 'match_players');
+        }
+      }
+
       await loadOpenMatches();
       AppSoundService.play(AppSound.matchCreated);
       return true;
+
     } catch (e) {
       debugPrint('[Match] create: $e');
       return false;
     }
   }
 
-  Future<bool> joinMatch(String matchId, String userId) async {
+  Future<bool> updateMatch({
+    required String matchId,
+    String? title,
+    String? matchType,
+    String? skillLevel,
+    String? notes,
+    String? imageUrl,
+    int? capacity,
+    double? pricePerSlot,
+    DateTime? matchTime,
+  }) async {
     try {
-      final existing = await _supabase
-          .from('match_players')
-          .select('id')
-          .eq('match_id', matchId)
-          .eq('user_id', userId)
-          .maybeSingle();
-      if (existing != null) return false;
+      final updates = <String, dynamic>{};
+      if (matchTime != null) updates['match_time'] = matchTime.toIso8601String();
+      if (capacity != null) updates['capacity'] = capacity;
+      if (pricePerSlot != null) updates['price_per_slot'] = pricePerSlot;
 
+      final existing = await _supabase
+          .from('matches')
+          .select('metadata')
+          .eq('id', matchId)
+          .single();
+      final metadata = Map<String, dynamic>.from(
+        (existing['metadata'] as Map?)?.cast<String, dynamic>() ?? const {},
+      );
+      if (title != null) metadata['title'] = title;
+      if (matchType != null) metadata['match_type'] = matchType;
+      if (skillLevel != null) metadata['skill_level'] = skillLevel;
+      if (notes != null) metadata['notes'] = notes;
+      if (imageUrl != null) {
+        metadata['image_url'] = imageUrl;
+      } else {
+        metadata.remove('image_url');
+      }
+      updates['metadata'] = metadata;
+
+      await _supabase.from('matches').update(updates).eq('id', matchId);
+      await loadOpenMatches();
+      return true;
+    } catch (e) {
+      debugPrint('[Match] updateMatch: $e');
+      return false;
+    }
+  }
+
+
+  Future<bool> joinMatch(String matchId, String userId) async {
+    if (TableAvailability.isDisabled('match_players')) return false;
+    _error = null;
+    
+    try {
+      // 1. Fetch current match state and player profile
+      final matchRes = await _supabase
+          .from('matches')
+          .select('*, match_players(user_id)')
+          .eq('id', matchId)
+          .single();
+      
+      final profileRes = await _supabase
+          .from('profiles')
+          .select('elo_rating')
+          .eq('id', userId)
+          .single();
+
+      final matchData = matchRes as Map<String, dynamic>;
+      final playerElo = (profileRes['elo_rating'] as num?)?.toInt() ?? 1000;
+      final capacity = (matchData['capacity'] as num?)?.toInt() ?? 4;
+      final players = (matchData['match_players'] as List? ?? []);
+      final currentCount = players.length;
+      final status = matchData['status'] as String;
+      
+      final metadata = matchData['metadata'] as Map<String, dynamic>? ?? {};
+      final reqLevel = metadata['skill_level'] as String?;
+
+      // 2. Validations
+      
+      // Role Check (already handled in UI mostly, but good for safety)
+      final user = _supabase.auth.currentUser;
+      final role = (user?.userMetadata?['role'] as String?)?.toLowerCase().trim() ?? 'player';
+      if (role != 'player' && role != 'owner' && role != 'admin') {
+        _error = 'Châm nhận: Chỉ người dùng hợp lệ mới có thể tham gia.';
+        return false;
+      }
+
+      // Already Joined
+      if (players.any((p) => p['user_id'] == userId) || matchData['host_id'] == userId) {
+        _error = 'Bạn đã tham gia trận đấu này rồi.';
+        return false;
+      }
+
+      // Status Check
+      if (status != 'open') {
+        _error = 'Trận đấu này hiện không còn nhận người tham gia.';
+        return false;
+      }
+
+      // Capacity Check
+      if (currentCount >= capacity) {
+        _error = 'Trận đấu đã đủ người.';
+        return false;
+      }
+
+      // Level Check
+      if (!_canJoinLevel(playerElo, reqLevel)) {
+        _error = 'Trình độ của bạn không phù hợp với trận đấu này ($reqLevel).';
+        return false;
+      }
+
+      // 3. Perform Join
       await _supabase
           .from('match_players')
           .insert({'match_id': matchId, 'user_id': userId});
 
-      final count = await _supabase
-          .from('match_players')
-          .select('id')
-          .eq('match_id', matchId);
-      if ((count as List).length >= 4) {
+      // 4. Update status if full
+      if (currentCount + 1 >= capacity) {
         await _supabase
             .from('matches')
             .update({'status': 'full'}).eq('id', matchId);
       }
+      
       await _notifyMatchJoin(matchId, userId);
       await loadOpenMatches();
       AppSoundService.play(AppSound.matchJoined);
       return true;
     } catch (e) {
+      _error = 'Lỗi tham gia: $e';
       debugPrint('[Match] join: $e');
       return false;
     }
   }
 
+  bool _canJoinLevel(int elo, String? skillLevel) {
+    if (skillLevel == null || skillLevel == 'Open' || skillLevel.isEmpty) return true;
+    
+    // Mapping rules from User:
+    // Nghiệp dư: < 1200
+    // Trung bình: 1200 - 1499
+    // Khá: 1500 - 1799
+    // Chuyên nghiệp: >= 1800
+    
+    if (skillLevel == 'Nghiệp dư') return elo < 1200;
+    if (skillLevel == 'Trung bình') return elo >= 1200 && elo < 1500;
+    if (skillLevel == 'Khá') return elo >= 1500 && elo < 1800;
+    if (skillLevel == 'Chuyên nghiệp') return elo >= 1800;
+    
+    return true; 
+  }
+
+  /// Returns (canJoin, reason)
+  (bool, String) canJoinMatch(MatchModel match, {int? playerElo, String? userId}) {
+    if (match.status == 'completed' || match.status == 'cancelled') {
+       return (false, 'Trận đấu đã kết thúc hoặc bị hủy.');
+    }
+    if (match.isFull) {
+      return (false, 'Trận đấu đã đầy.');
+    }
+    if (userId != null && (match.hostId == userId || match.playerIds.contains(userId))) {
+      return (false, 'Bạn đã tham gia trận này.');
+    }
+    if (playerElo != null && !match.isSocial) { // Social match has its own waitlist logic
+        final reqLevel = match.skillLevel;
+        if (!_canJoinLevel(playerElo, reqLevel)) {
+           return (false, 'Trình độ không phù hợp ($reqLevel).');
+        }
+    }
+    return (true, '');
+  }
+
+  Future<Map<String, dynamic>> joinSocialMatch({
+    required String matchId,
+    required String userId,
+    int? slotNumber,
+  }) async {
+    _error = null;
+    try {
+      // 1. Level & Capacity Pre-check (Fast check before RPC)
+      final matchRes = await _supabase
+          .from('matches')
+          .select('metadata, status')
+          .eq('id', matchId)
+          .single();
+      
+      final profileRes = await _supabase
+          .from('profiles')
+          .select('elo_rating')
+          .eq('id', userId)
+          .single();
+
+      final matchData = matchRes as Map<String, dynamic>;
+      final playerElo = (profileRes['elo_rating'] as num?)?.toInt() ?? 1000;
+      final metadata = matchData['metadata'] as Map<String, dynamic>? ?? {};
+      final reqLevel = metadata['skill_level'] as String?;
+
+      if (!_canJoinLevel(playerElo, reqLevel)) {
+        return {'success': false, 'message': 'Trình độ của bạn không phù hợp với trận này ($reqLevel).'};
+      }
+
+      if (matchData['status'] == 'completed' || matchData['status'] == 'cancelled') {
+        return {'success': false, 'message': 'Trận đấu đã kết thúc hoặc bị hủy.'};
+      }
+
+      // 2. Call RPC for atomic join
+      final response = await _supabase.rpc(
+        'join_social_match',
+        params: {
+          'p_match_id': matchId,
+          'p_user_id': userId,
+          'p_slot_number': slotNumber,
+        },
+      );
+      
+      final result = response.toString();
+      if (result == 'slot_conflict') {
+        return {'success': false, 'message': 'Vị trí này vừa bị người khác chọn. Hệ thống đã thêm bạn vào danh sách chờ.'};
+      } else if (result == 'waitlist') {
+        await loadOpenMatches();
+        return {'success': true, 'message': 'Đã tham gia dự bị (Waitlist).', 'status': 'waitlist'};
+      } else if (result == 'main') {
+        await loadOpenMatches();
+        AppSoundService.play(AppSound.matchJoined);
+        return {'success': true, 'message': 'Chiếm vị trí thành công!', 'status': 'main'};
+      }
+      return {'success': false, 'message': 'Failed: $result'};
+    } catch (e) {
+      debugPrint('[Match] joinSocialMatch error: $e');
+      return {'success': false, 'message': 'Lỗi kết nối: $e'};
+    }
+  }
+
+
   Future<bool> leaveMatch(String matchId, String userId) async {
+    if (TableAvailability.isDisabled('match_players')) return false;
     try {
       await _supabase
           .from('match_players')
           .delete()
           .eq('match_id', matchId)
           .eq('user_id', userId);
-      final row = await _supabase
+      
+      final matchRes = await _supabase
           .from('matches')
           .select('status')
           .eq('id', matchId)
           .single();
-      if ((row['status'] as String) == 'full') {
+      
+      if ((matchRes['status'] as String) == 'full') {
         await _supabase
             .from('matches')
             .update({'status': 'open'}).eq('id', matchId);
@@ -166,13 +482,13 @@ class MatchProvider extends ChangeNotifier {
       _myMatches.removeWhere((m) => m.id == matchId);
       notifyListeners();
       await loadOpenMatches();
-      AppSoundService.play(AppSound.matchLeft);
       return true;
     } catch (e) {
       debugPrint('[Match] leave: $e');
       return false;
     }
   }
+
 
   Future<bool> cancelMatch(String matchId, String hostId) async {
     try {
@@ -183,22 +499,28 @@ class MatchProvider extends ChangeNotifier {
           .single();
       if ((row['host_id'] as String) != hostId) return false;
 
-      // Notify players
-      final players = await _supabase
-          .from('match_players')
-          .select('user_id')
-          .eq('match_id', matchId);
-      for (final p in (players as List)) {
-        final pid = p['user_id'] as String?;
-        if (pid == null || pid == hostId) continue;
-        await NotificationProvider.addNotification(
-          userId: pid,
-          type: 'match',
-          title: '❌ Trận đấu bị hủy',
-          body: 'A match you joined has been cancelled.',
-          entityType: 'match',
-          entityId: matchId,
-        );
+      // Notify players (skip if DB missing match_players)
+      if (!TableAvailability.isDisabled('match_players')) {
+        try {
+          final players = await _supabase
+              .from('match_players')
+              .select('user_id')
+              .eq('match_id', matchId);
+          for (final p in (players as List)) {
+            final pid = p['user_id'] as String?;
+            if (pid == null || pid == hostId) continue;
+            await NotificationProvider.addNotification(
+              userId: pid,
+              type: 'match',
+              title: '❌ Trận đấu bị hủy',
+              body: 'A match you joined has been cancelled.',
+              entityType: 'match',
+              entityId: matchId,
+            );
+          }
+        } catch (e) {
+          TableAvailability.markMissingIfNeeded(e, 'match_players');
+        }
       }
       // Mark as cancelled instead of deleting
       await _supabase
@@ -404,12 +726,12 @@ class MatchProvider extends ChangeNotifier {
     }
   }
 
+  RealtimeChannel? _participantsSub;
+
   void subscribeToMatches({String? ownerId}) {
     _unsubscribeFromMatches();
     
     // Subscribe to all match changes
-    // Filtering by ownerId in real-time is harder with joins, 
-    // so we'll just listen to the table and reload our state.
     _matchesSubscription = _supabase
         .channel('public:matches')
         .onPostgresChanges(
@@ -417,23 +739,34 @@ class MatchProvider extends ChangeNotifier {
           schema: 'public',
           table: 'matches',
           callback: (payload) {
-            debugPrint('[Match] Real-time update detected: ${payload.eventType}');
+            debugPrint('[Match] Real-time loop detected: matches');
             loadOpenMatches(ownerId: ownerId);
-            
-            // If a new dispute appeared, play sound for owner
-            if (payload.eventType == PostgresChangeEvent.insert || 
-                (payload.eventType == PostgresChangeEvent.update && 
-                 payload.newRecord['status'] == 'disputed')) {
-              AppSoundService.play(AppSound.notificationPop);
-            }
           },
         )
         .subscribe();
+        
+    if (!TableAvailability.isDisabled('match_players')) {
+      _participantsSub = _supabase
+          .channel('public:match_players')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'match_players',
+            callback: (payload) {
+              debugPrint('[Match] Real-time update detected: match_players');
+              // Someone joined a slot
+              loadOpenMatches(ownerId: ownerId);
+            },
+          )
+          .subscribe();
+    }
   }
 
   void _unsubscribeFromMatches() {
     _matchesSubscription?.unsubscribe();
     _matchesSubscription = null;
+    _participantsSub?.unsubscribe();
+    _participantsSub = null;
   }
 
   @override
@@ -444,6 +777,7 @@ class MatchProvider extends ChangeNotifier {
 
   // ── XP Calculation Engine ───────────────────────────
   Future<List<String>> _calculateAndApplyElo(String matchId, int setsPlayed) async {
+    if (TableAvailability.isDisabled('match_players')) return const [];
     final List<String> levelUpMessages = [];
     try {
       final teamData = await _supabase.from('match_results').select('team_a_score, team_b_score').eq('match_id', matchId).single();
@@ -458,7 +792,9 @@ class MatchProvider extends ChangeNotifier {
       for (int i = 0; i < maxSets; i++) {
         final a = i < scoreA.length ? scoreA[i] : 0;
         final b = i < scoreB.length ? scoreB[i] : 0;
-        if (a > b) teamAWins++; else if (b > a) teamBWins++;
+        if (a > b) {
+          teamAWins++;
+        } else if (b > a) teamBWins++;
       }
       final bool teamAWon = teamAWins > teamBWins;
       
@@ -469,7 +805,11 @@ class MatchProvider extends ChangeNotifier {
       for (final p in (playersData as List)) {
         final id = p['user_id'] as String;
         final team = p['team'] as String? ?? 'A'; 
-        if (team == 'A' || team == 'Team A') teamAIds.add(id); else teamBIds.add(id);
+        if (team == 'A' || team == 'Team A') {
+          teamAIds.add(id);
+        } else {
+          teamBIds.add(id);
+        }
       }
       
       // If team field is missing, split first 2 as A, last 2 as B
@@ -612,6 +952,7 @@ class MatchProvider extends ChangeNotifier {
   }
 
   Future<void> _notifyMatchComplete(String matchId) async {
+    if (TableAvailability.isDisabled('match_players')) return;
     try {
       final players = await _supabase
           .from('match_players')
@@ -635,6 +976,7 @@ class MatchProvider extends ChangeNotifier {
   }
 
   Future<void> _notifyMatchPending(String matchId, String reporterId) async {
+    if (TableAvailability.isDisabled('match_players')) return;
     try {
       final players = await _supabase.from('match_players').select('user_id').eq('match_id', matchId);
       for (final p in (players as List)) {
@@ -688,6 +1030,7 @@ class MatchProvider extends ChangeNotifier {
   }
 
   Future<void> _notifyMatchResolved(String matchId, String resolverId) async {
+    if (TableAvailability.isDisabled('match_players')) return;
     try {
       final players = await _supabase.from('match_players').select('user_id').eq('match_id', matchId);
       for (final p in (players as List)) {

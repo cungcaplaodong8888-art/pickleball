@@ -15,6 +15,8 @@ import '../widgets/skeleton_loader.dart';
 import '../widgets/app_button.dart';
 import '../matches/match_chat_screen.dart';
 import '../matches/match_invite_screen.dart';
+import '../matches/widgets/match_preview_card.dart';
+import '../matches/widgets/match_cover_picker.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 
 // Simple filter model — replaces missing MatchFilterSheet
@@ -140,7 +142,7 @@ class _MatchesScreenState extends State<MatchesScreen>
                 isScrollControlled: true,
                 shape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-                builder: (_) => _CreateMatchSheet(userId: uid),
+                builder: (_) => CreateMatchSheet(userId: uid),
               );
             },
           ),
@@ -282,6 +284,19 @@ class _MatchCardState extends State<_MatchCard> {
     final uid = widget.currentUserId;
     final alreadyJoined = match.playerIds.contains(uid);
     final isHost = uid == match.hostId;
+    return MatchPreviewCard(
+      match: match,
+      currentPosition: null,
+      onTap: match.isCompleted
+          ? () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => MatchResultDetailScreen(match: match),
+              ),
+            )
+          : null,
+      footer: _buildActions(context, uid, alreadyJoined, isHost),
+    );
     final fmt = DateFormat('EEE, d MMM · h:mm a');
     final statusColor = _statusColor(match.status);
 
@@ -347,10 +362,30 @@ class _MatchCardState extends State<_MatchCard> {
                 statusColor: statusColor,
               ),
               const SizedBox(width: 6),
-              Text('${match.playerCount}/4',
+              Text('${match.playerCount}/${match.capacity}',
                   style: const TextStyle(color: Colors.grey, fontSize: 12)),
             ]),
             const SizedBox(height: 10),
+
+            if (match.title != null && match.title!.isNotEmpty) ...[
+              Text(match.title!,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900,
+                      color: ModernTheme.textPremiumDark)),
+              const SizedBox(height: 6),
+            ],
+
+            if (match.matchType != null || match.skillLevel != null) ...[
+              Row(children: [
+                if (match.matchType != null) 
+                  _MiniBadge(label: match.matchType!, color: Colors.blue),
+                if (match.skillLevel != null) ...[
+                  if (match.matchType != null) const SizedBox(width: 8),
+                  _MiniBadge(label: match.skillLevel!, color: Colors.orange),
+                ],
+              ]),
+              const SizedBox(height: 10),
+            ],
+
 
             // Match info
             Row(children: [
@@ -437,25 +472,42 @@ class _MatchCardState extends State<_MatchCard> {
     }
 
     // Not logged in or not joined: show join button
-    if (!alreadyJoined && uid != null && uid != widget.match.hostId && widget.match.isOpen) {
+    if (!alreadyJoined && uid != null && uid != widget.match.hostId) {
+      final (canJoin, reason) = ctx.read<MatchProvider>().canJoinMatch(
+        widget.match,
+        playerElo: ctx.read<AuthProvider>().user?.eloRating,
+        userId: uid,
+      );
+
       return SizedBox(
         width: double.infinity,
         child: ElevatedButton(
-          onPressed: () async {
-            HapticFeedback.mediumImpact();
-            final ok = await ctx.read<MatchProvider>().joinMatch(widget.match.id, uid);
-            if (ok) AppSoundService.play(AppSound.matchJoined);
-            if (ctx.mounted) {
-              ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-                  content: Text(ok ? AppLocalizations.of(context)!.joinedMatch : AppLocalizations.of(context)!.couldNotJoin)));
-              if (ok) ctx.read<MatchProvider>().loadMyMatches(uid);
-            }
-          },
-          style: ElevatedButton.styleFrom(minimumSize: const Size(0, 38)),
-          child: Text(AppLocalizations.of(context)!.joinOrCreate, style: const TextStyle(fontWeight: FontWeight.bold)),
+          onPressed: !canJoin 
+              ? null 
+              : () async {
+                  HapticFeedback.mediumImpact();
+                  final ok = await ctx.read<MatchProvider>().joinMatch(widget.match.id, uid);
+                  if (ok) AppSoundService.play(AppSound.matchJoined);
+                  if (ctx.mounted) {
+                    final msg = ok 
+                        ? AppLocalizations.of(context)!.joinedMatch 
+                        : (ctx.read<MatchProvider>().error ?? AppLocalizations.of(context)!.couldNotJoin);
+                    ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(msg)));
+                    if (ok) ctx.read<MatchProvider>().loadMyMatches(uid);
+                  }
+                },
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(0, 38),
+            backgroundColor: !canJoin ? Colors.grey.shade400 : null,
+          ),
+          child: Text(
+            canJoin ? AppLocalizations.of(context)!.joinOrCreate : reason, 
+            style: const TextStyle(fontWeight: FontWeight.bold)
+          ),
         ),
       );
     }
+
 
     // Already in match: show action bar
     if (alreadyJoined || isHost) {
@@ -468,8 +520,21 @@ class _MatchCardState extends State<_MatchCard> {
               style: TextStyle(color: ModernTheme.accentGreen,
                   fontWeight: FontWeight.bold, fontSize: 12)),
           const Spacer(),
+          if (isHost && widget.match.status != 'completed') 
+            IconButton(
+              icon: const Icon(Icons.edit_note_rounded, color: Colors.blue, size: 22),
+              onPressed: () => showModalBottomSheet(
+                context: ctx,
+                isScrollControlled: true,
+                shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+                builder: (_) => CreateMatchSheet(userId: uid!, match: widget.match),
+              ),
+              tooltip: 'Edit Room',
+            ),
           // Match group chat
           OutlinedButton.icon(
+
             onPressed: () => Navigator.push(ctx, MaterialPageRoute(
               builder: (_) => MatchChatScreen(
                 matchId: widget.match.id,
@@ -729,7 +794,24 @@ class _MatchCardState extends State<_MatchCard> {
   }
 }
 
+class _MiniBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+  const _MiniBadge({required this.label, required this.color});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+        ),
+        child: Text(label, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold)),
+      );
+}
+
 class _CountdownChip extends StatelessWidget {
+
   final String countdown;
   const _CountdownChip({required this.countdown});
   @override
@@ -984,7 +1066,7 @@ class _TeamAssignRow extends StatelessWidget {
             backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl!) : null,
             backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
             child: avatarUrl == null
-                ? Text(name[0].toUpperCase(),
+                ? Text((name.isNotEmpty ? name[0].toUpperCase() : "?"),
                     style: const TextStyle(color: ModernTheme.accentGreen,
                         fontWeight: FontWeight.bold, fontSize: 11))
                 : null),
@@ -1060,8 +1142,8 @@ class _PlayerAvatarStack extends StatefulWidget {
 }
 
 class _PlayerAvatarStackState extends State<_PlayerAvatarStack> {
-  Map<String, String?> _avatarUrls = {};
-  Map<String, String> _names = {};
+  final Map<String, String?> _avatarUrls = {};
+  final Map<String, String> _names = {};
 
   @override
   void initState() {
@@ -1138,7 +1220,7 @@ class _PlayerAvatarStackState extends State<_PlayerAvatarStack> {
         backgroundImage: url != null ? NetworkImage(url) : null,
         backgroundColor: widget.statusColor.withValues(alpha: 0.2),
         child: url == null
-            ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?',
+            ? Text(name.isNotEmpty ? (name.isNotEmpty ? name[0].toUpperCase() : "?") : '?',
                 style: TextStyle(fontSize: size * 0.38,
                     color: widget.statusColor,
                     fontWeight: FontWeight.bold))
@@ -1193,7 +1275,12 @@ class _JoinButtonState extends State<_JoinButton>
                 content: Text(ok ? '🎉 Joined! See you on the court!' : 'Could not join — already full.'),
                 backgroundColor: ok ? ModernTheme.brand : ModernTheme.error,
               ));
-              if (ok) context.read<MatchProvider>().loadMyMatches(widget.userId);
+              if (ok) {
+                context.read<MatchProvider>().loadMyMatches(widget.userId);
+                context
+                    .read<MatchProvider>()
+                    .loadOpenMatches(ownerId: widget.userId);
+              }
             }
           },
           onTapCancel: () => _ctrl.reverse(),
@@ -1253,51 +1340,247 @@ class _ScoreInput extends StatelessWidget {
 }
 
 // ─── Create Match Sheet ──────────────────────────────────────────
-class _CreateMatchSheet extends StatefulWidget {
+class CreateMatchSheet extends StatefulWidget {
   final String userId;
-  const _CreateMatchSheet({required this.userId});
+  final MatchModel? match; // If provided, we are editing
+  const CreateMatchSheet({required this.userId, this.match, super.key});
   @override
-  State<_CreateMatchSheet> createState() => _CreateMatchSheetState();
+  State<CreateMatchSheet> createState() => CreateMatchSheetState();
 }
 
-class _CreateMatchSheetState extends State<_CreateMatchSheet> {
-  DateTime _dt = DateTime.now().add(const Duration(hours: 1));
+
+class CreateMatchSheetState extends State<CreateMatchSheet> {
+  late DateTime _dt;
   String? _courtId;
+  String? _matchType;
+  String? _skillLevel;
+  late TextEditingController _titleCtrl;
+  late TextEditingController _notesCtrl;
+  late TextEditingController _priceCtrl;
+  String? _imageUrl;
+  int _capacity = 4;
   bool _loading = false;
+  bool _uploadingImage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final m = widget.match;
+    _dt = m?.matchTime ?? DateTime.now().add(const Duration(hours: 1));
+    _courtId = m?.courtId;
+    _matchType = m?.matchType ?? 'Giao lưu';
+    _skillLevel = m?.skillLevel ?? 'Nghiệp dư';
+    _titleCtrl = TextEditingController(text: m?.title ?? '');
+    _notesCtrl = TextEditingController(text: m?.notes ?? '');
+    _priceCtrl = TextEditingController(text: (m?.pricePerSlot ?? 0).toStringAsFixed(0));
+    _imageUrl = m?.roomImageUrl;
+    _capacity = m?.capacity ?? 4;
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _notesCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    bool isEdit = widget.match != null;
+
     final courts = context.watch<CourtProvider>().courts;
     final fmt = DateFormat('EEE, d MMM · h:mm a');
+    final previewImageUrl =
+        _imageUrl ?? widget.match?.roomImageUrl ?? widget.match?.courtImageUrl;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(24, 24, 24, MediaQuery.of(context).viewInsets.bottom + 24),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      padding: EdgeInsets.fromLTRB(
+        16,
+        10,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: Colors.black.withValues(alpha: 0.34),
+            hintStyle: TextStyle(
+              color: Colors.white.withValues(alpha: 0.58),
+              fontSize: 13,
+            ),
+            labelStyle: TextStyle(
+              color: Colors.white.withValues(alpha: 0.86),
+              fontWeight: FontWeight.w600,
+            ),
+            prefixIconColor: Colors.white.withValues(alpha: 0.82),
+            suffixIconColor: Colors.white.withValues(alpha: 0.82),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(
+                color: Colors.white.withValues(alpha: 0.10),
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(
+                color: ModernTheme.neonCyan.withValues(alpha: 0.72),
+                width: 1.3,
+              ),
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 16,
+            ),
+          ),
+        ),
+        child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF091019),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: ModernTheme.neonCyan.withValues(alpha: 0.20),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.44),
+              blurRadius: 32,
+              offset: const Offset(0, 18),
+            ),
+            BoxShadow(
+              color: ModernTheme.neonCyan.withValues(alpha: 0.08),
+              blurRadius: 26,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: previewImageUrl?.isNotEmpty == true
+                    ? Image.network(
+                        previewImageUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      )
+                    : DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              const Color(0xFF102130),
+                              const Color(0xFF081019),
+                              ModernTheme.neonCyan.withValues(alpha: 0.08),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [
+                        Color(0xE6141E29),
+                        Color(0xCC101924),
+                        Color(0xF4080D14),
+                      ],
+                      stops: [0.0, 0.40, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [
+                        ModernTheme.neonCyan.withValues(alpha: 0.16),
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.20),
+                      ],
+                      stops: const [0.0, 0.28, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+              SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
         // Handle bar
         Center(child: Container(
-          width: 36, height: 4, margin: const EdgeInsets.only(bottom: 14),
+          width: 42, height: 4, margin: const EdgeInsets.only(bottom: 16),
           decoration: BoxDecoration(
-            color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+            color: Colors.white.withValues(alpha: 0.28), borderRadius: BorderRadius.circular(999)),
         )),
         Row(children: [
           Container(
-            width: 42, height: 42,
+            width: 46, height: 46,
             decoration: BoxDecoration(
-              gradient: ModernTheme.primaryGradient,
-              borderRadius: BorderRadius.circular(12),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF07C6E8), Color(0xFF11E2FF)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: ModernTheme.neonCyan.withValues(alpha: 0.22),
+                  blurRadius: 18,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
-            child: const Icon(Icons.sports_tennis_rounded, color: Colors.white, size: 22),
+            child: const Icon(Icons.sports_tennis_rounded, color: Colors.white, size: 24),
           ),
           const SizedBox(width: 12),
-          const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Create Match',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800,
-                    color: ModernTheme.textPremiumDark)),
-            Text('Others can find and join you.',
-                style: TextStyle(color: Colors.grey, fontSize: 12)),
-          ]),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('TACTICAL ROOM SETUP',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
+                    color: ModernTheme.neonCyan.withValues(alpha: 0.92),
+                  )),
+              const SizedBox(height: 4),
+              const Text('Create a premium match room',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800,
+                      color: Colors.white)),
+              const SizedBox(height: 4),
+              Text('Layered dark overlay keeps the form readable over the room cover.',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12, height: 1.35)),
+            ]),
+          ),
         ]),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _titleCtrl,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Tên phòng (Room Title)',
+            prefixIcon: const Icon(Icons.title_rounded),
+          ),
+        ),
+        const SizedBox(height: 12),
+
         const SizedBox(height: 20),
         // Date/time picker
         TapScaleButton(
@@ -1317,51 +1600,180 @@ class _CreateMatchSheetState extends State<_CreateMatchSheet> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              border: Border.all(color: Colors.grey.shade300),
-              borderRadius: BorderRadius.circular(12),
+              color: Colors.black.withValues(alpha: 0.26),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Row(children: [
-              const Icon(Icons.calendar_today, color: ModernTheme.accentGreen, size: 18),
+              Icon(Icons.calendar_today, color: ModernTheme.neonCyan.withValues(alpha: 0.92), size: 18),
               const SizedBox(width: 10),
-              Text(fmt.format(_dt),
-                  style: const TextStyle(fontWeight: FontWeight.w500,
-                      color: ModernTheme.textPremiumDark)),
+              Expanded(
+                child: Text(fmt.format(_dt),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700,
+                        color: Colors.white)),
+              ),
             ]),
           ),
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String?>(
           value: _courtId,
-          hint: const Text('Select Court (optional)'),
+          dropdownColor: const Color(0xFF0E1822),
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          hint: Text('Select Court (optional)',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.58))),
           items: [
             const DropdownMenuItem<String?>(value: null, child: Text('No specific court')),
             ...courts.map((c) => DropdownMenuItem<String?>(value: c.id, child: Text(c.name))),
           ],
           onChanged: (v) => setState(() => _courtId = v),
           decoration: InputDecoration(
+            labelText: 'Sân đấu',
             prefixIcon: const Icon(Icons.location_on_outlined),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              value: _matchType,
+              dropdownColor: const Color(0xFF0E1822),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              items: ['Giao lưu', 'Luyện tập', 'Đấu giải', 'Competitive']
+                  .map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+              onChanged: (v) => setState(() => _matchType = v),
+              decoration: InputDecoration(
+                labelText: 'Thể loại',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              value: _skillLevel,
+              dropdownColor: const Color(0xFF0E1822),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              items: ['Nghiệp dư', 'Trung bình', 'Khá', 'Chuyên nghiệp']
+                  .map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(),
+              onChanged: (v) => setState(() => _skillLevel = v),
+              decoration: InputDecoration(
+                labelText: 'Trình độ',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _priceCtrl,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              decoration: InputDecoration(
+                labelText: 'Phí / slot',
+                prefixIcon: const Icon(Icons.payments_outlined),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DropdownButtonFormField<int>(
+              value: _capacity,
+              dropdownColor: const Color(0xFF0E1822),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              items: [2, 4, 6, 8, 12]
+                  .map((c) => DropdownMenuItem(value: c, child: Text('$c người'))).toList(),
+              onChanged: (v) => setState(() => _capacity = v ?? 4),
+              decoration: InputDecoration(
+                labelText: 'Số lượng',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _notesCtrl,
+          maxLines: 2,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          decoration: InputDecoration(
+            labelText: 'Ghi chú (Notes)',
+            prefixIcon: const Icon(Icons.notes_rounded),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+
         const SizedBox(height: 20),
+        MatchCoverPicker(
+          imageUrl: previewImageUrl,
+          onChanged: (url) => setState(() => _imageUrl = url),
+          onUploadingChanged: (value) => setState(() => _uploadingImage = value),
+        ),
+        const SizedBox(height: 16),
         AppButton(
-          label: 'Create Match',
-          icon: Icons.sports_tennis_rounded,
+          label: isEdit ? 'Update Settings' : 'Launch Game Room',
+          icon: isEdit ? Icons.edit_note_rounded : Icons.rocket_launch_rounded,
           loading: _loading,
-          onTap: _loading ? null : () async {
+          onTap: (_loading || _uploadingImage) ? null : () async {
             setState(() => _loading = true);
-            final ok = await context.read<MatchProvider>().createMatch(
-              hostId: widget.userId, courtId: _courtId, matchTime: _dt);
+            final price = double.tryParse(_priceCtrl.text) ?? 0.0;
+            
+            bool ok;
+            if (isEdit) {
+              ok = await context.read<MatchProvider>().updateMatch(
+                matchId: widget.match!.id,
+                title: _titleCtrl.text,
+                matchType: _matchType,
+                skillLevel: _skillLevel,
+                notes: _notesCtrl.text,
+                imageUrl: _imageUrl,
+                capacity: _capacity,
+                pricePerSlot: price,
+                matchTime: _dt,
+              );
+            } else {
+              ok = await context.read<MatchProvider>().createMatch(
+                hostId: widget.userId,
+                courtId: _courtId,
+                matchTime: _dt,
+                title: _titleCtrl.text,
+                matchType: _matchType,
+                skillLevel: _skillLevel,
+                notes: _notesCtrl.text,
+                imageUrl: _imageUrl,
+                capacity: _capacity,
+                pricePerSlot: price,
+              );
+            }
+
             setState(() => _loading = false);
             if (mounted) {
               Navigator.pop(context);
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok ? '✅ Match created!' : 'Failed to create match.')));
-              if (ok) context.read<MatchProvider>().loadMyMatches(widget.userId);
+                  content: Text(ok ? (isEdit ? '✅ Match updated!' : '✅ Room launched!') : 'Failed to save.')));
+              if (ok) {
+                context.read<MatchProvider>().loadMyMatches(widget.userId);
+                context
+                    .read<MatchProvider>()
+                    .loadOpenMatches(ownerId: widget.userId);
+              }
             }
           },
         ),
-      ]),
+
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

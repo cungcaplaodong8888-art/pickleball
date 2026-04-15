@@ -10,10 +10,13 @@ import '../../logic/court_provider.dart';
 import '../../data/models/match_model.dart';
 import 'match_result_detail_screen.dart';
 import '../widgets/skeleton_loader.dart';
-import '../widgets/app_button.dart';
+import '../match/social_match_screen.dart';
 import 'match_chat_screen.dart';
 import 'match_filter_sheet.dart';
 import 'match_invite_screen.dart';
+import '../widgets/nearby_discovery_section.dart';
+import 'widgets/match_preview_card.dart';
+import 'widgets/match_cover_picker.dart';
 
 class MatchesScreen extends StatefulWidget {
   const MatchesScreen({super.key});
@@ -34,6 +37,7 @@ class _MatchesScreenState extends State<MatchesScreen>
       if (!mounted) return;
       context.read<MatchProvider>().loadOpenMatches();
       context.read<CourtProvider>().loadCourts();
+      context.read<MatchProvider>().initLocation();
       final uid = context.read<AuthProvider>().user?.id;
       if (uid != null) context.read<MatchProvider>().loadMyMatches(uid);
     });
@@ -46,12 +50,20 @@ class _MatchesScreenState extends State<MatchesScreen>
   }
 
   List<MatchModel> get _filteredOpen {
-    var list = context.read<MatchProvider>().openMatches;
+    var list = context.watch<MatchProvider>().openMatches; // Changed to watch for reactivity
+    
+    // ── Apply Filters ──────────────────────────────────────────
     if (_filter.status != 'all') {
       list = list.where((m) => m.status == _filter.status).toList();
     }
     if (_filter.courtId != null) {
       list = list.where((m) => m.courtId == _filter.courtId).toList();
+    }
+    if (_filter.skillLevel != null && _filter.skillLevel != 'all') {
+      list = list.where((m) => (m.skillLevel ?? 'Open') == _filter.skillLevel).toList();
+    }
+    if (_filter.matchType != null && _filter.matchType != 'all') {
+      list = list.where((m) => (m.matchType ?? 'Giao lưu') == _filter.matchType).toList();
     }
     if (_filter.dateFrom != null) {
       list = list
@@ -67,6 +79,24 @@ class _MatchesScreenState extends State<MatchesScreen>
                   .isBefore(_filter.dateTo!.add(const Duration(days: 1))))
           .toList();
     }
+
+    // ── Sorting Logic ──────────────────────────────────────────
+    // 1. match còn chỗ (isFull == false) first
+    // 2. gần đầy (playerCount descending)
+    // 3. mới nhất (createdAt descending)
+    list.sort((a, b) {
+      // Rule 1: Slots available first
+      if (a.isFull != b.isFull) {
+        return a.isFull ? 1 : -1;
+      }
+      // Rule 2: Near full first (higher playerCount)
+      if (a.playerCount != b.playerCount) {
+        return b.playerCount.compareTo(a.playerCount);
+      }
+      // Rule 3: Newest first
+      return b.createdAt.compareTo(a.createdAt);
+    });
+
     return list;
   }
 
@@ -123,27 +153,28 @@ class _MatchesScreenState extends State<MatchesScreen>
                 ),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline,
-                color: ModernTheme.accentGreen),
-            tooltip: 'Create Match',
-            onPressed: () {
-              final uid = context.read<AuthProvider>().user?.id;
-              if (uid == null) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Sign in to create a match.')));
-                return;
-              }
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                shape: const RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(24))),
-                builder: (_) => _CreateMatchSheet(userId: uid),
-              );
-            },
-          ),
+          if (context.read<AuthProvider>().user?.role != 'player')
+            IconButton(
+              icon: const Icon(Icons.add_circle_outline,
+                  color: ModernTheme.accentGreen),
+              tooltip: 'Create Match',
+              onPressed: () {
+                final uid = context.read<AuthProvider>().user?.id;
+                if (uid == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Sign in to create a match.')));
+                  return;
+                }
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  shape: const RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(24))),
+                  builder: (_) => _CreateMatchSheet(userId: uid),
+                );
+              },
+            ),
         ],
       ),
       body: Consumer<MatchProvider>(
@@ -180,26 +211,37 @@ class _OpenTab extends StatelessWidget {
         ),
       );
     }
-    if (matches.isEmpty) {
-      return Center(
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(Icons.sports_tennis, size: 64, color: Colors.grey.shade300),
-          const SizedBox(height: 12),
-          const Text('No open matches right now.',
-              style: TextStyle(color: Colors.grey, fontSize: 16)),
-          const SizedBox(height: 4),
-          const Text('Tap + to create one!',
-              style: TextStyle(color: Colors.grey)),
-        ]),
-      );
-    }
     return RefreshIndicator(
-      onRefresh: () => context.read<MatchProvider>().loadOpenMatches(),
-      child: ListView.builder(
-        padding: const EdgeInsets.all(14),
-        itemCount: matches.length,
-        itemBuilder: (_, i) =>
-            _MatchCard(match: matches[i], showMyActions: false),
+      onRefresh: () async {
+        await context.read<MatchProvider>().loadOpenMatches();
+        await context.read<MatchProvider>().initLocation();
+      },
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          const SliverPadding(
+            padding: EdgeInsets.only(top: 14),
+            sliver: SliverToBoxAdapter(
+              child: NearbyDiscoverySection(),
+            ),
+          ),
+          if (matches.isEmpty) 
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: Text('No matches found in radius.')),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => _MatchCard(match: matches[i], showMyActions: false),
+                  childCount: matches.length,
+                ),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 100)), // Bottom padding for FAB
+        ],
       ),
     );
   }
@@ -248,6 +290,22 @@ class _MatchCard extends StatelessWidget {
     final uid = context.read<AuthProvider>().user?.id;
     final alreadyJoined = match.playerIds.contains(uid);
     final isHost = uid == match.hostId;
+    return MatchPreviewCard(
+      match: match,
+      currentPosition: context.read<MatchProvider>().currentPosition,
+      onTap: match.status == 'completed'
+          ? () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => MatchResultDetailScreen(match: match)),
+            )
+          : () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => SocialMatchScreen(matchId: match.id)),
+            ),
+      footer: _buildActions(context, uid, alreadyJoined, isHost),
+    );
     final fmt = DateFormat('EEE, d MMM · h:mm a');
     final statusColor = _statusColor(match.status);
 
@@ -273,7 +331,10 @@ class _MatchCard extends StatelessWidget {
                   context,
                   MaterialPageRoute(
                       builder: (_) => MatchResultDetailScreen(match: match)))
-              : null,
+              : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => SocialMatchScreen(matchId: match.id))),
           child: IntrinsicHeight(
             child: Row(children: [
               Container(
@@ -311,7 +372,10 @@ class _MatchCard extends StatelessWidget {
                                   offset: const Offset(0, 2))
                             ],
                           ),
-                          child: Text(match.status.toUpperCase(),
+                          child: Text(
+                              match.isFull && match.status == 'open'
+                                  ? 'FULL'
+                                  : match.status.toUpperCase(),
                               style: const TextStyle(
                                   fontSize: 9,
                                   fontWeight: FontWeight.w800,
@@ -321,15 +385,48 @@ class _MatchCard extends StatelessWidget {
                         const Spacer(),
                         _PlayerAvatarStack(
                           playerIds: match.playerIds,
-                          totalSlots: 4,
+                          totalSlots: match.capacity,
                           statusColor: statusColor,
                         ),
                         const SizedBox(width: 6),
-                        Text('${match.playerCount}/4',
-                            style: const TextStyle(
-                                color: Colors.grey, fontSize: 12)),
+                        Text('${match.playerCount}/${match.capacity}',
+                            style: TextStyle(
+                                color: match.isFull ? Colors.orange : Colors.grey,
+                                fontWeight: match.isFull ? FontWeight.bold : FontWeight.normal,
+                                fontSize: 12)),
                       ]),
                       const SizedBox(height: 10),
+
+                      // ── Title with Fallback ────────────────────────────────
+                      Text(
+                          match.title?.isNotEmpty == true
+                              ? match.title!
+                              : (match.courtName != null
+                                  ? 'Kèo tại ${match.courtName}'
+                                  : 'Phòng game #${match.id.substring(0, 5)}'),
+                          style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              color: ModernTheme.textPremiumDark,
+                              height: 1.2)),
+                      const SizedBox(height: 8),
+
+                      // ── Badges with Fallback ────────────────────────────────
+                      Row(children: [
+                        _MiniBadge(
+                            label: match.matchType?.isNotEmpty == true
+                                ? match.matchType!
+                                : 'Giao lưu',
+                            color: Colors.blue),
+                        const SizedBox(width: 8),
+                        _MiniBadge(
+                            label: match.skillLevel?.isNotEmpty == true
+                                ? match.skillLevel!
+                                : 'Open',
+                            color: Colors.orange),
+                      ]),
+                      const SizedBox(height: 12),
+
                       Row(children: [
                         const Icon(Icons.person,
                             size: 13, color: ModernTheme.accentGreen),
@@ -413,28 +510,40 @@ class _MatchCard extends StatelessWidget {
       );
     }
 
-    if (!alreadyJoined && uid != null && uid != match.hostId && match.isOpen) {
+    final auth = context.read<AuthProvider>();
+    final matchProvider = context.read<MatchProvider>();
+    final (canJoin, reason) = matchProvider.canJoinMatch(
+      match,
+      playerElo: auth.user?.eloRating,
+      userId: uid,
+    );
+
+    if (!alreadyJoined && uid != null && uid != match.hostId) {
       return SizedBox(
         width: double.infinity,
         child: ElevatedButton(
-          onPressed: () async {
-            HapticFeedback.mediumImpact();
-            final ok =
-                await context.read<MatchProvider>().joinMatch(match.id, uid);
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok
-                      ? '🎉 Joined match!'
-                      : 'Could not join — already full.')));
-              if (ok) context.read<MatchProvider>().loadMyMatches(uid);
-            }
-          },
-          style: ElevatedButton.styleFrom(minimumSize: const Size(0, 38)),
-          child: const Text('Join Match',
-              style: TextStyle(fontWeight: FontWeight.bold)),
+          onPressed: !canJoin
+              ? null
+              : () {
+                  HapticFeedback.mediumImpact();
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => SocialMatchScreen(matchId: match.id)),
+                  );
+                },
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(0, 38),
+            backgroundColor: !canJoin ? Colors.grey.shade400 : null,
+          ),
+          child: Text(
+            canJoin ? 'Join Match' : reason,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
         ),
       );
     }
+
 
     if (alreadyJoined || isHost) {
       return Column(
@@ -525,10 +634,11 @@ class _MatchCard extends StatelessWidget {
                       final ok = await context
                           .read<MatchProvider>()
                           .leaveMatch(match.id, uid);
-                      if (context.mounted)
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                             content:
                                 Text(ok ? 'Left match.' : 'Could not leave.')));
+                      }
                     }
                   },
                   icon: const Icon(Icons.exit_to_app, size: 13),
@@ -565,11 +675,12 @@ class _MatchCard extends StatelessWidget {
                       final ok = await context
                           .read<MatchProvider>()
                           .cancelMatch(match.id, uid);
-                      if (context.mounted)
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                             content: Text(ok
                                 ? 'Match cancelled.'
                                 : 'Failed to cancel.')));
+                      }
                     }
                   },
                   icon: const Icon(Icons.cancel_outlined, size: 13),
@@ -621,6 +732,27 @@ class _MatchCard extends StatelessWidget {
     return matchTime.isBefore(now) ? Duration.zero : matchTime.difference(now);
   }
 }
+
+class _MiniBadge extends StatelessWidget {
+
+  final String label;
+  final Color color;
+  const _MiniBadge({required this.label, required this.color});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                color: color, fontSize: 9, fontWeight: FontWeight.bold)),
+      );
+}
+
+
 
 class _PlayerAvatarStack extends StatelessWidget {
   final List<String> playerIds;
@@ -741,16 +873,11 @@ class _ReportResultSheetState extends State<_ReportResultSheet> {
   String? _loserId;
   bool _loading = false;
   Map<String, String> _names = {};
-  Map<String, String?> _avatars = {};
-  final Set<String> _teamA = {};
-  final Set<String> _teamB = {};
-  bool _isTeamMode = false;
 
   @override
   void initState() {
     super.initState();
     _loadNames();
-    _isTeamMode = widget.match.playerCount == 4;
   }
 
   Future<void> _loadNames() async {
@@ -770,7 +897,6 @@ class _ReportResultSheetState extends State<_ReportResultSheet> {
       if (mounted) {
         setState(() {
           _names = names;
-          _avatars = avatars;
         });
       }
     } catch (e) {
@@ -881,8 +1007,9 @@ class _ReportResultSheetState extends State<_ReportResultSheet> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
               ok ? '🏆 Result submitted! ELO updated.' : 'Failed to submit.')));
-      if (ok && uid.isNotEmpty)
+      if (ok && uid.isNotEmpty) {
         context.read<MatchProvider>().loadMyMatches(uid);
+      }
     }
     setState(() => _loading = false);
   }
@@ -926,24 +1053,183 @@ class _ScoreInput extends StatelessWidget {
   }
 }
 
-class _CreateMatchSheet extends StatelessWidget {
+class _CreateMatchSheet extends StatefulWidget {
   final String userId;
   const _CreateMatchSheet({required this.userId});
 
   @override
+  State<_CreateMatchSheet> createState() => _CreateMatchSheetState();
+}
+
+class _CreateMatchSheetState extends State<_CreateMatchSheet> {
+  DateTime _matchTime = DateTime.now().add(const Duration(hours: 1));
+  String? _selectedCourtId;
+  String? _imageUrl;
+  bool _creating = false;
+  bool _uploadingImage = false;
+  List<Map<String, dynamic>> _courts = [];
+  bool _loadingCourts = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCourts();
+  }
+
+  Future<void> _loadCourts() async {
+    try {
+      final data = await Supabase.instance.client
+          .from('courts')
+          .select('id, name, city')
+          .order('name')
+          .limit(30);
+      if (mounted) {
+        setState(() {
+          _courts = List<Map<String, dynamic>>.from(data);
+          _loadingCourts = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loadingCourts = false);
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _matchTime,
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_matchTime),
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _matchTime = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    });
+  }
+
+  Future<void> _create() async {
+    if (_selectedCourtId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Vui lòng chọn sân trước khi tạo kèo'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.orange,
+      ));
+      return;
+    }
+    setState(() => _creating = true);
+    final ok = await context.read<MatchProvider>().createMatch(
+      hostId: widget.userId,
+      courtId: _selectedCourtId,
+      matchTime: _matchTime,
+      title: 'Kèo giao lưu', // Default for simplified player creating if allowed
+      matchType: 'Giao lưu',
+      skillLevel: 'Nghiệp dư',
+      imageUrl: _imageUrl,
+      capacity: 4,
+    );
+
+    if (!mounted) return;
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? '✅ Tạo kèo thành công!' : '❌ Không tạo được kèo'),
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(24),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 24, 24,
+          MediaQuery.of(context).viewInsets.bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Create New Match',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          Row(children: [
+            const Expanded(
+              child: Text('Tạo kèo đấu',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ]),
+          const SizedBox(height: 16),
+
+          // Chọn sân
+          _loadingCourts
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              : DropdownButtonFormField<String>(
+                  value: _selectedCourtId,
+                  decoration: InputDecoration(
+                    labelText: 'Chọn sân *',
+                    prefixIcon: const Icon(Icons.sports_tennis_outlined),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  items: [
+                    ..._courts.map((c) => DropdownMenuItem(
+                          value: c['id'] as String,
+                          child: Text(
+                            '${c['name']}${c['city'] != null ? ' · ${c['city']}' : ''}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _selectedCourtId = v;
+                  }),
+                ),
+          const SizedBox(height: 12),
+
+          // Chọn giờ
+          InkWell(
+            onTap: _pickTime,
+            borderRadius: BorderRadius.circular(12),
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: 'Thời gian',
+                prefixIcon: const Icon(Icons.access_time_rounded),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text(
+                '${_matchTime.day}/${_matchTime.month}/${_matchTime.year}  '
+                '${_matchTime.hour.toString().padLeft(2, '0')}:${_matchTime.minute.toString().padLeft(2, '0')}',
+                style: const TextStyle(fontSize: 15),
+              ),
+            ),
+          ),
           const SizedBox(height: 20),
-          const TextField(decoration: InputDecoration(labelText: 'Match Time')),
-          const SizedBox(height: 20),
-          ElevatedButton(onPressed: () {}, child: const Text('Create')),
+
+          MatchCoverPicker(
+            imageUrl: _imageUrl,
+            onChanged: (url) => setState(() => _imageUrl = url),
+            onUploadingChanged: (value) => setState(() => _uploadingImage = value),
+          ),
+          const SizedBox(height: 16),
+
+          ElevatedButton(
+            onPressed: (_creating || _uploadingImage) ? null : _create,
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            child: _creating
+                ? const SizedBox(
+                    height: 20, width: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                : const Text('Tạo kèo',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
         ],
       ),
     );
