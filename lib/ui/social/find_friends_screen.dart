@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -61,10 +61,8 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
       final PostgrestFilterBuilder queryBuilder = supabase
           .from('profiles')
           .select(
-              'id, display_name, avatar_url, elo_rating, skill_level, email, last_active_at')
-          .ilike('display_name', '%$query%')
-          .or('display_name.ilike.%$query%,email.ilike.%$query%');
-
+              'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at')
+          .or('display_name.ilike.%$query%,phone.ilike.%$query%');
       var data = await queryBuilder.neq('id', myId ?? '').limit(20);
 
       setState(() {
@@ -79,15 +77,15 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
 
   Future<void> _handleSendRequest(String friendId) async {
     final myId = context.read<AuthProvider>().user?.id;
+    final friendProvider = context.read<FriendProvider>();
     if (myId == null) return;
 
-    final success =
-        await context.read<FriendProvider>().sendRequest(myId, friendId);
+    final success = await friendProvider.sendRequest(myId, friendId);
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(success ? 'Đã gửi lời mời kết bạn!' : 'Có lỗi xảy ra.'),
+        content: Text(success ? 'ÄÃ£ gá»­i lá»i má»i káº¿t báº¡n!' : 'CÃ³ lá»—i xáº£y ra.'),
         backgroundColor: success ? ModernTheme.teal : ModernTheme.error,
       ),
     );
@@ -120,7 +118,7 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
         controller: _searchController,
         onChanged: _onSearchChanged,
         decoration: InputDecoration(
-          hintText: 'Tìm theo tên hoặc email...',
+          hintText: 'Tìm theo tên hoặc số điện thoại...',
           prefixIcon:
               const Icon(Icons.search_rounded, color: ModernTheme.brand),
           suffixIcon: _isSearching
@@ -196,7 +194,7 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
                         style: const TextStyle(
                             fontWeight: FontWeight.w800, fontSize: 15)),
                     const SizedBox(height: 2),
-                    Text('Level: $skill • ELO: $elo',
+                    Text('Level: $skill â€¢ ELO: $elo',
                         style: TextStyle(
                             color: Colors.grey.shade600, fontSize: 12)),
                   ],
@@ -222,14 +220,14 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
           minimumSize: const Size(0, 36),
           backgroundColor: ModernTheme.brand,
         ),
-        child: const Text('Kết bạn', style: TextStyle(fontSize: 13)),
+        child: const Text('Káº¿t báº¡n', style: TextStyle(fontSize: 13)),
       );
     }
 
     if (friendship.status == 'accepted') {
       return const Chip(
         label:
-            Text('Bạn bè', style: TextStyle(fontSize: 11, color: Colors.white)),
+            Text('Báº¡n bÃ¨', style: TextStyle(fontSize: 11, color: Colors.white)),
         backgroundColor: ModernTheme.teal,
         side: BorderSide.none,
       );
@@ -238,7 +236,7 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
     if (friendship.status == 'pending') {
       if (friendship.actionUserId == myId) {
         return Chip(
-          label: const Text('Đã gửi', style: TextStyle(fontSize: 11)),
+          label: const Text('ÄÃ£ gá»­i', style: TextStyle(fontSize: 11)),
           backgroundColor: Colors.grey.shade200,
           side: BorderSide.none,
         );
@@ -250,7 +248,7 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
             minimumSize: const Size(0, 36),
             backgroundColor: ModernTheme.teal,
           ),
-          child: const Text('Chấp nhận', style: TextStyle(fontSize: 13)),
+          child: const Text('Cháº¥p nháº­n', style: TextStyle(fontSize: 13)),
         );
       }
     }
@@ -300,3 +298,4 @@ class _FindFriendsScreenState extends State<FindFriendsScreen> {
     );
   }
 }
+

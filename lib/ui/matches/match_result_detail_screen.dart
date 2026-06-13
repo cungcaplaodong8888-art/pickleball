@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme/modern_theme.dart';
+import '../../core/services/table_availability.dart';
 import '../widgets/skeleton_loader.dart';
 import '../../data/models/match_model.dart';
 
@@ -34,11 +35,19 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
       _result = res;
 
       // Load player profiles
-      final playerRows = await supabase
-          .from('match_players')
-          .select('user_id, joined_at')
-          .eq('match_id', widget.match.id)
-          .order('joined_at', ascending: true);
+      dynamic playerRows = const [];
+      if (!TableAvailability.isDisabled('match_players')) {
+        try {
+          playerRows = await supabase
+              .from('match_players')
+              .select('user_id, joined_at')
+              .eq('match_id', widget.match.id)
+              .order('joined_at', ascending: true);
+        } catch (e) {
+          TableAvailability.markMissingIfNeeded(e, 'match_players');
+          playerRows = const [];
+        }
+      }
 
       final playerIds = (playerRows as List)
           .map((r) => r['user_id'] as String)
@@ -53,7 +62,7 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
           for (final p in (profiles as List).cast<Map<String, dynamic>>())
             p['id'] as String: p
         };
-        _players = playerIds.map((id) => profileMap[id] ?? {'id': id, 'display_name': 'Player'}).toList();
+        _players = playerIds.map((id) => profileMap[id] ?? {'id': id, 'display_name': 'Người chơi'}).toList();
       }
     } catch (e) {
       debugPrint('MatchResultDetail: $e');
@@ -67,7 +76,7 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
       appBar: AppBar(
-        title: const Text('Match Detail',
+        title: const Text('Chi tiết trận đấu',
             style: TextStyle(fontWeight: FontWeight.bold, color: ModernTheme.textPremiumDark)),
         backgroundColor: ModernTheme.surfaceWhite,
         foregroundColor: ModernTheme.textPremiumDark,
@@ -99,22 +108,22 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
                 // Match info
                 _InfoCard(children: [
                   if (widget.match.matchTime != null)
-                    _InfoRow(Icons.schedule_outlined, 'Date & Time',
+                    _InfoRow(Icons.schedule_outlined, 'Ngày & Giờ',
                         fmt.format(widget.match.matchTime!)),
                   if (widget.match.courtName != null) ...[
                     const Divider(height: 1, indent: 44),
-                    _InfoRow(Icons.location_on_outlined, 'Court', widget.match.courtName!),
+                    _InfoRow(Icons.location_on_outlined, 'Sân', widget.match.courtName!),
                   ],
                   const Divider(height: 1, indent: 44),
-                  _InfoRow(Icons.person_outline, 'Host', widget.match.hostName ?? 'Unknown'),
+                  _InfoRow(Icons.person_outline, 'Người tạo', widget.match.hostName ?? 'Không xác định'),
                   const Divider(height: 1, indent: 44),
-                  _InfoRow(Icons.people_outline, 'Players', '${widget.match.playerCount}/4 joined'),
+                  _InfoRow(Icons.people_outline, 'Người chơi', '${widget.match.playerCount}/4 người đã tham gia'),
                 ]),
                 const SizedBox(height: 20),
 
                 // Score card
                 if (_result != null) ...[
-                  const Text('Score',
+                  const Text('Tỷ số',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold,
                           color: ModernTheme.textPremiumDark)),
                   const SizedBox(height: 8),
@@ -130,7 +139,7 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
                     child: const Row(children: [
                       Icon(Icons.info_outline, color: Colors.orange, size: 18),
                       SizedBox(width: 8),
-                      Text('Score not yet reported for this match.',
+                      Text('Tỷ số trận đấu này chưa được cập nhật.',
                           style: TextStyle(color: Colors.orange, fontSize: 13)),
                     ]),
                   ),
@@ -138,7 +147,7 @@ class _MatchResultDetailScreenState extends State<MatchResultDetailScreen> {
                 ],
 
                 // Players list
-                const Text('Players',
+                const Text('Người chơi',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold,
                         color: ModernTheme.textPremiumDark)),
                 const SizedBox(height: 8),
@@ -157,9 +166,9 @@ class _StatusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final info = {
-      'open': (Colors.green, Icons.lock_open_outlined, 'Open for players'),
-      'full': (Colors.orange, Icons.people, 'Match is full — waiting to start'),
-      'completed': (Colors.blue, Icons.emoji_events_outlined, 'Match completed'),
+      'open': (Colors.green, Icons.lock_open_outlined, 'Đang mở cho người chơi'),
+      'full': (Colors.orange, Icons.people, 'Đã đủ người — chờ bắt đầu'),
+      'completed': (Colors.blue, Icons.emoji_events_outlined, 'Trận đấu đã kết thúc'),
     }[status] ?? (Colors.grey, Icons.help_outline, status);
 
     return Container(
@@ -238,7 +247,7 @@ class _ScoreCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        _ScoreSide('Team A', scoreA, aWon),
+        _ScoreSide('Đội A', scoreA, aWon),
         Column(children: [
           const Text('VS', style: TextStyle(color: Colors.white54,
               fontWeight: FontWeight.bold, fontSize: 14)),
@@ -247,11 +256,11 @@ class _ScoreCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
             decoration: BoxDecoration(color: Colors.white12,
                 borderRadius: BorderRadius.circular(8)),
-            child: const Text('FINAL', style: TextStyle(color: Colors.white70,
+            child: const Text('CHUNG CUỘC', style: TextStyle(color: Colors.white70,
                 fontSize: 10, letterSpacing: 1)),
           ),
         ]),
-        _ScoreSide('Team B', scoreB, bWon),
+        _ScoreSide('Đội B', scoreB, bWon),
       ]),
     );
   }
@@ -345,7 +354,7 @@ class _PlayersCard extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(color: Colors.white,
             borderRadius: BorderRadius.circular(14)),
-        child: const Center(child: Text('No player data.',
+        child: const Center(child: Text('Không có dữ liệu người chơi.',
             style: TextStyle(color: Colors.grey))),
       );
     }
@@ -364,14 +373,14 @@ class _PlayersCard extends StatelessWidget {
       child: Column(children: [
         // Team A
         if (teamA.isNotEmpty) ...[
-          _TeamHeader('Team A', teamAWon),
+          _TeamHeader('Đội A', teamAWon),
           ...teamA.map((p) => _PlayerRow(player: p, isWinner: p['id'] == winnerId)),
         ],
         if (teamA.isNotEmpty && teamB.isNotEmpty)
           const Divider(height: 1),
         // Team B
         if (teamB.isNotEmpty) ...[
-          _TeamHeader('Team B', teamBWon),
+          _TeamHeader('Đội B', teamBWon),
           ...teamB.map((p) => _PlayerRow(player: p, isWinner: p['id'] == winnerId)),
         ],
         // If <4 players, show remaining individually
@@ -408,7 +417,7 @@ class _TeamHeader extends StatelessWidget {
                 color: ModernTheme.accentGreen.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text('WINNER',
+              child: const Text('THẮNG',
                   style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold,
                       color: ModernTheme.accentGreen)),
             ),
@@ -421,7 +430,7 @@ class _PlayerRow extends StatelessWidget {
   const _PlayerRow({required this.player, required this.isWinner});
   @override
   Widget build(BuildContext context) {
-    final name = player['display_name'] as String? ?? 'Player';
+    final name = player['display_name'] as String? ?? 'Người chơi';
     final photoUrl = player['avatar_url'] as String?;
     final elo = (player['elo_rating'] as num?)?.toInt() ?? 1000;
 
@@ -433,7 +442,7 @@ class _PlayerRow extends StatelessWidget {
           backgroundImage: photoUrl != null ? NetworkImage(photoUrl) : null,
           backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
           child: photoUrl == null
-              ? Text(name[0].toUpperCase(),
+              ? Text((name.isNotEmpty ? name[0].toUpperCase() : "?"),
                   style: const TextStyle(color: ModernTheme.accentGreen,
                       fontWeight: FontWeight.bold, fontSize: 13))
               : null,

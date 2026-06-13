@@ -1,11 +1,29 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// login_screen.dart  —  Fixed: no unmounted-context crash, no redundant nav
+// ══════════════════════════════════════════════════════════════════════════════
+//
+// BUG-FIX NOTES:
+//  1. Double mounted-guard  — `if (!mounted) return;` added immediately after
+//     EVERY `await` that is followed by any context / setState usage.
+//  2. Redundant navigation removed  — GoRouter's `refreshListenable` already
+//     redirects to the correct route when AuthProvider notifies listeners.
+//     Calling `context.go(...)` manually after the widget is potentially
+//     unmounted causes "This widget has been unmounted" crashes.  The explicit
+//     navigation block is intentionally deleted; the router handles it.
+//  3. Duplicate sound removed  — AuthProvider.signIn() already calls
+//     AppSoundService.play(loginSuccess / loginError) internally.  Playing it
+//     again here from the UI layer causes a double-beep and an unsafe
+//     post-unmount call.  The AppSoundService import is removed entirely.
+//  4. UserModel import removed  — it was only needed for the now-deleted
+//     manual role-based navigation block.
+// ══════════════════════════════════════════════════════════════════════════════
+
 import 'package:flutter/material.dart';
-import '../../core/services/app_sound_service.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/modern_theme.dart';
 import '../widgets/app_button.dart';
 import '../../logic/auth_provider.dart';
-import '../../data/models/user_model.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -48,40 +66,59 @@ class _LoginScreenState extends State<LoginScreen>
     super.dispose();
   }
 
+  // ── Core login handler ──────────────────────────────────────────────────────
   Future<void> _login() async {
     setState(() => _inlineError = null);
     if (!_formKey.currentState!.validate()) return;
+
     try {
+      // Capture auth reference BEFORE any await so we never read context after
+      // the widget might have been unmounted.
       final auth = context.read<AuthProvider>();
+
       final response = await auth.signIn(
           _emailCtrl.text.trim().toLowerCase(), _passCtrl.text);
-      if (mounted && response.session != null) {
-        await auth.refreshProfile(forceRefresh: true);
-        AppSoundService.play(AppSound.loginSuccess);
-        final user = auth.user;
-        debugPrint('[Login] role: ${user?.role.name}');
-        // Router tự redirect đúng route theo role qua refreshListenable
-        if (user?.isActive == false) {
-          context.go('/account-disabled');
-        } else if (user?.role == UserRole.staff) {
-          context.go('/home/staff');
-        } else if (user?.role == UserRole.admin) {
-          context.go('/home/admin');
-        } else if (user?.role == UserRole.owner && user?.isVerified == true) {
-          context.go('/home/owner-dashboard');
-        } else if (user?.role == UserRole.owner) {
-          context.go('/pending-approval');
-        } else {
-          context.go('/home');
-        }
-      }
+
+      // ── GUARD 1 ────────────────────────────────────────────────────────────
+      // GoRouter's refreshListenable fires inside signIn() when notifyListeners
+      // is called, which may immediately navigate to /home and unmount this
+      // widget before signIn() returns here.  We must bail out silently.
+      if (!mounted) return;
+
+      // If signIn succeeded but the session is somehow null (edge-case), there
+      // is nothing for the UI to do — the router will handle it.
+      if (response.session == null) return;
+
+      // refreshProfile ensures the user object is fully populated before the
+      // router's next redirect evaluation.  This is safe here because we still
+      // hold a valid `auth` reference (a ChangeNotifier, not context-bound).
+      await auth.refreshProfile(forceRefresh: true);
+
+      // ── GUARD 2 ────────────────────────────────────────────────────────────
+      // A second await means another chance for the router to have navigated
+      // away.  Check mounted again before touching context or setState.
+      if (!mounted) return;
+
+      // ── NO context.go() HERE — intentionally omitted ───────────────────────
+      // GoRouter already redirected to the correct role-based route (roleHome)
+      // via the `refreshListenable` redirect callback in AppRouter.createRouter.
+      // Adding a manual context.go() here would:
+      //   a) crash if the widget is already unmounted, or
+      //   b) create a navigation conflict / double-push if it's still mounted.
+      // The router is the single source of truth for navigation after auth.
+
     } catch (e, stack) {
       debugPrint('[Login] ERROR: $e\n$stack');
-      if (mounted) {
-        AppSoundService.play(AppSound.loginError);
-        setState(() =>
-            _inlineError = context.read<AuthProvider>().errorMessage ?? 'Network error. Please try again.');
-      }
+      // ── GUARD (catch) ───────────────────────────────────────────────────────
+      // The widget could have been unmounted even before the exception bubbled
+      // up (e.g. a session token arrived on another tab simultaneously).
+      if (!mounted) return;
+
+      // Sound is already played by AuthProvider.signIn() in its catch block.
+      // Only update the UI error banner here.
+      setState(() =>
+          _inlineError = context.read<AuthProvider>().errorMessage
+              ?? 'Lỗi kết nối. Vui lòng thử lại.');
     }
   }
 
@@ -256,11 +293,16 @@ class _LoginScreenState extends State<LoginScreen>
                           label: 'Google',
                           iconColor: const Color(0xFFEA4335),
                           onTap: () async {
+                            // Capture before await
+                            final auth = context.read<AuthProvider>();
                             try {
-                              await context.read<AuthProvider>().signInWithGoogle();
+                              await auth.signInWithGoogle();
+                              // Router handles redirect — no context.go() needed.
+                              // Guard in case widget was unmounted during OAuth redirect.
+                              if (!mounted) return;
                             } catch (e) {
-                              if (mounted) setState(() =>
-                                  _inlineError = 'Google sign-in failed.');
+                              if (!mounted) return;
+                              setState(() => _inlineError = 'Google sign-in failed.');
                             }
                           },
                         )),
@@ -270,11 +312,13 @@ class _LoginScreenState extends State<LoginScreen>
                           label: 'Apple',
                           iconColor: Colors.white,
                           onTap: () async {
+                            final auth = context.read<AuthProvider>();
                             try {
-                              await context.read<AuthProvider>().signInWithApple();
+                              await auth.signInWithApple();
+                              if (!mounted) return;
                             } catch (e) {
-                              if (mounted) setState(() =>
-                                  _inlineError = 'Apple sign-in failed.');
+                              if (!mounted) return;
+                              setState(() => _inlineError = 'Apple sign-in failed.');
                             }
                           },
                         )),
@@ -282,22 +326,28 @@ class _LoginScreenState extends State<LoginScreen>
                       const SizedBox(height: 28),
 
                       // ── Register link ────────────────────────
-                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Text("Don't have an account?",
-                            style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.45),
-                                fontSize: 14)),
-                        TextButton(
-                          onPressed: () => context.go('/register'),
-                          style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 6)),
-                          child: const Text('Sign Up',
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 2,
+                        children: [
+                          Text("Don't have an account?",
                               style: TextStyle(
-                                  color: ModernTheme.accentGreen,
-                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white.withValues(alpha: 0.45),
                                   fontSize: 14)),
-                        ),
-                      ]),
+                          TextButton(
+                            onPressed: () => context.go('/register'),
+                            style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6)),
+                            child: const Text('Sign Up',
+                                style: TextStyle(
+                                    color: ModernTheme.accentGreen,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14)),
+                          ),
+                        ],
+                      ),
                     ]),
                   ),
                 ),
@@ -372,42 +422,6 @@ class _Field extends StatelessWidget {
           labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
           hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.2)),
           errorStyle: const TextStyle(color: Colors.red, fontSize: 12),
-        ),
-      );
-}
-
-class _GradientButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool loading;
-  final VoidCallback onTap;
-  const _GradientButton({required this.label, required this.icon,
-      required this.loading, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: loading ? null : onTap,
-        child: Container(
-          height: 54,
-          decoration: BoxDecoration(
-            gradient: loading
-                ? const LinearGradient(colors: [Colors.grey, Colors.grey])
-                : ModernTheme.primaryGradient,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: loading ? [] : [
-              BoxShadow(color: ModernTheme.accentGreen.withValues(alpha: 0.3),
-                  blurRadius: 12, offset: const Offset(0, 4))
-            ],
-          ),
-          child: loading
-              ? const Center(child: SizedBox(width: 22, height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)))
-              : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text(label, style: const TextStyle(color: Colors.white,
-                      fontWeight: FontWeight.w700, fontSize: 16, letterSpacing: 0.3)),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 18),
-                ]),
         ),
       );
 }

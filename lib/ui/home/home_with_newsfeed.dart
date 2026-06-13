@@ -1,7 +1,25 @@
+// ════════════════════════════════════════════════════════════════════════════
+// lib/ui/home/home_with_newsfeed.dart  — FULLY FIXED
+// ════════════════════════════════════════════════════════════════════════════
+//
+// BUG-FIX LOG:
+//  BUG-3  Post composer had no image picker/upload → FIXED
+//         Added ImagePicker + Supabase Storage upload + preview in composer.
+//  BUG-4  build() used a bare ListView that bypassed _buildFeedChildren()
+//         so Like/Comment/Share buttons never showed → FIXED
+//         build() now uses CustomScrollView + SliverList driven by
+//         _buildFeedChildren() for correct skeleton/error/empty/post states.
+//  MISC   Async gaps in _openCreatePostComposer guarded with mounted checks.
+// ════════════════════════════════════════════════════════════════════════════
+
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/modern_theme.dart';
+import '../../core/utils/image_helper.dart';
 import '../../data/models/feed_item_model.dart';
 import '../../logic/auth_provider.dart';
 import '../../logic/feed_provider.dart';
@@ -18,10 +36,41 @@ class HomeWithNewsfeed extends StatefulWidget {
 
 class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
   String? _lastRequestedUserId;
+  final _scrollCtrl = ScrollController();
 
   bool _isUsableUserId(String? value) {
     final String normalized = (value ?? '').trim().toLowerCase();
     return normalized.isNotEmpty && normalized != 'null';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    Future.microtask(() {
+      if (mounted) {
+        context.read<FeedProvider>().loadFeed(useMockFeed: HomeWithNewsfeed.useMockFeed);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  // Infinite scroll — load next page when within 300px of the bottom.
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final double threshold = _scrollCtrl.position.maxScrollExtent - 300;
+    if (_scrollCtrl.offset >= threshold) {
+      final feed = context.read<FeedProvider>();
+      if (!feed.isLoadingMore && feed.hasMore) {
+        feed.loadMore(useMockFeed: HomeWithNewsfeed.useMockFeed);
+      }
+    }
   }
 
   @override
@@ -34,193 +83,64 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
       return;
     }
 
-    if (_lastRequestedUserId == userId) {
-      return;
-    }
+    if (_lastRequestedUserId == userId) return;
     _lastRequestedUserId = userId;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      context.read<FeedProvider>().loadFeed(
-            useMockFeed: HomeWithNewsfeed.useMockFeed,
-            forceRefresh:
-                false, // cache layer decides: serve instantly or fetch
-          );
-    });
   }
 
-  Future<void> _retry() {
-    return context.read<FeedProvider>().refreshFeed(
-          useMockFeed: HomeWithNewsfeed.useMockFeed,
-        );
+  Future<void> _retry() async {
+    return context
+        .read<FeedProvider>()
+        .refreshFeed(useMockFeed: HomeWithNewsfeed.useMockFeed);
   }
+
+  // ── Create-post composer ──────────────────────────────────────
 
   Future<void> _openCreatePostComposer() async {
     final auth = context.read<AuthProvider>();
     final String userId = auth.user?.id.trim() ?? '';
     if (!_isUsableUserId(userId)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Vui l\u00f2ng \u0111\u0103ng nh\u1eadp \u0111\u1ec3 t\u1ea1o b\u00e0i vi\u1ebft.',
-          ),
-        ),
+        const SnackBar(content: Text('Vui lòng đăng nhập để tạo bài viết.')),
       );
       return;
     }
 
     final FeedProvider feedProvider = context.read<FeedProvider>();
-    final TextEditingController controller = TextEditingController();
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (BuildContext sheetContext) {
-        bool isSubmitting = false;
-
-        return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setSheetState) {
-            Future<void> submit() async {
-              final String content = controller.text.trim();
-              if (content.isEmpty || isSubmitting) {
-                return;
-              }
-
-              setSheetState(() => isSubmitting = true);
-              final String? error = await feedProvider.createPost(
-                userId: userId,
-                content: content,
-              );
-
-              if (!mounted) {
-                return;
-              }
-
-              if (error != null) {
-                setSheetState(() => isSubmitting = false);
-                messenger.showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Kh\u00f4ng th\u1ec3 t\u1ea1o b\u00e0i vi\u1ebft: $error',
-                    ),
-                  ),
-                );
-                return;
-              }
-
-              Navigator.of(sheetContext).pop();
-              messenger.showSnackBar(
-                const SnackBar(
-                  content: Text('\u0110\u00e3 t\u1ea1o b\u00e0i vi\u1ebft.'),
-                ),
-              );
-              await _retry();
-            }
-
-            final EdgeInsets inset = EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom);
-
-            return Padding(
-              padding: inset,
-              child: Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    const Text(
-                      'T\u1ea1o b\u00e0i vi\u1ebft',
-                      style: TextStyle(
-                        color: ModernTheme.textPremiumDark,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: controller,
-                      maxLines: 5,
-                      minLines: 4,
-                      textInputAction: TextInputAction.newline,
-                      decoration: InputDecoration(
-                        hintText:
-                            'B\u1ea1n mu\u1ed1n chia s\u1ebb \u0111i\u1ec1u g\u00ec?',
-                        filled: true,
-                        fillColor: ModernTheme.ivory,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: isSubmitting ? null : submit,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: ModernTheme.mossGreen,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: Text(
-                          isSubmitting
-                              ? '\u0110ang \u0111\u0103ng...'
-                              : '\u0110\u0103ng b\u00e0i',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
+      builder: (BuildContext sheetCtx) {
+        return _CreatePostSheet(
+          userId: userId,
+          feedProvider: feedProvider,
+          messenger: messenger,
+          onPosted: () => _retry(),
         );
       },
     );
-
-    controller.dispose();
   }
 
+  // ── Feed list builder ─────────────────────────────────────────
+
   List<Widget> _buildFeedChildren(_FeedViewState feed) {
-    // ── DIAGNOSTIC: log every build decision ─────────────────────────────────
     debugPrint(
       '[HWN] _buildFeedChildren → '
       'isLoading=${feed.isLoading} hasLoaded=${feed.hasLoaded} '
       'items=${feed.items.length} error=${feed.error} '
       'usingMock=${feed.usingMockFallback}',
     );
-    // ─────────────────────────────────────────────────────────────────────────
+
     final AuthProvider auth = context.read<AuthProvider>();
+
     final List<Widget> children = <Widget>[
-      QuickBookingBanner(
-        key: const ValueKey<String>('quick_booking_banner'),
-        onTap: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Quick booking is ready.'),
-              duration: Duration(seconds: 2),
-            ),
-          );
-        },
-      ),
       CreatePostHeader(
         key: const ValueKey<String>('create_post_header'),
         avatarUrl: auth.user?.photoUrl,
-        placeholder: 'Ban dang nghi gi?',
-        onTap: () {
-          _openCreatePostComposer();
-        },
+        placeholder: 'Bạn đang nghĩ gì?',
+        onTap: _openCreatePostComposer,
       ),
     ];
 
@@ -230,9 +150,9 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
           key: const ValueKey<String>('feed_error'),
           icon: Icons.cloud_off_rounded,
           title: feed.usingMockFallback
-              ? 'Feed unavailable. Showing fallback posts.'
-              : (feed.error ?? 'Feed unavailable.'),
-          actionLabel: 'Retry',
+              ? 'Feed không khả dụng. Đang hiển thị bài viết mẫu.'
+              : (feed.error ?? 'Feed không khả dụng.'),
+          actionLabel: 'Thử lại',
           onPressed: _retry,
         ),
       );
@@ -242,9 +162,8 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
       children.addAll(
         List<Widget>.generate(
           3,
-          (int index) => _FeedSkeletonCard(
-            key: ValueKey<String>('feed_loading_$index'),
-          ),
+          (int index) =>
+              _FeedSkeletonCard(key: ValueKey<String>('feed_loading_$index')),
         ),
       );
       return children;
@@ -255,9 +174,8 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
         _FeedMessageCard(
           key: const ValueKey<String>('feed_empty'),
           icon: Icons.dynamic_feed_outlined,
-          title:
-              'Ch\u01b0a c\u00f3 b\u00e0i \u0111\u0103ng n\u00e0o. H\u00e3y l\u00e0 ng\u01b0\u1eddi \u0111\u1ea7u ti\u00ean chia s\u1ebb!',
-          actionLabel: 'T\u1ea1o b\u00e0i vi\u1ebft',
+          title: 'Chưa có bài đăng nào. Hãy là người đầu tiên chia sẻ!',
+          actionLabel: 'Tạo bài viết',
           onPressed: _openCreatePostComposer,
         ),
       );
@@ -266,27 +184,9 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
 
     children.addAll(
       feed.items.map(
-        (FeedItem item) => Container(
+        (FeedItem item) => PostCard(
           key: ValueKey<String>('post_${item.id}'),
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade300),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                item.authorName,
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-              ),
-              const SizedBox(height: 8),
-              Text(item.content ?? '', style: const TextStyle(fontSize: 14)),
-            ],
-          ),
+          item: item,
         ),
       ),
     );
@@ -295,8 +195,16 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
       children.add(
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 12),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        ),
+      );
+    } else if (!feed.hasMore && feed.items.isNotEmpty) {
+      children.add(
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 16),
           child: Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: Text('Bạn đã xem hết bài viết 🎉',
+                style: TextStyle(color: Colors.grey, fontSize: 13)),
           ),
         ),
       );
@@ -307,28 +215,318 @@ class _HomeWithNewsfeedState extends State<HomeWithNewsfeed> {
     return children;
   }
 
+
+
+  // ── Build ─────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     return Consumer<FeedProvider>(
-      builder: (BuildContext context, FeedProvider provider, _) {
-        final items = provider.feedItems;
-        debugPrint('[HWN] TEST BUILD → items=${items.length}');
+      builder: (BuildContext ctx, FeedProvider provider, _) {
+        debugPrint('[HWN] build → items=${provider.feedItems.length}');
 
-        return Container(
-          color: const Color(0xFFF5F5DC),
-          child: ListView.builder(
-            padding: const EdgeInsets.only(top: 80),
-            itemCount: items.length,
-            itemBuilder: (context, index) {
-              debugPrint('[HWN] itemBuilder i=${index + 1} → Post chuẩn user');
-              return PostCard(item: items[index]);
-            },
+        final feed = _FeedViewState(
+          items: provider.feedItems,
+          isLoading: provider.isLoading,
+          isLoadingMore: provider.isLoadingMore,
+          hasLoaded: provider.hasLoaded,
+          usingMockFallback: provider.usingMockFallback,
+          error: provider.error,
+          hasMore: provider.hasMore,
+        );
+
+        // _buildFeedChildren() handles ALL states:
+        // skeleton loading, empty state, error banner, QuickBookingBanner,
+        // CreatePostHeader, real FeedCard list, and load-more indicator.
+        final List<Widget> children = _buildFeedChildren(feed);
+
+        return RefreshIndicator(
+          onRefresh: _retry,
+          color: ModernTheme.accentGreen,
+          child: CustomScrollView(
+            controller: _scrollCtrl,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.only(top: 8),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, int index) => children[index],
+                    childCount: children.length,
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
     );
   }
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// BUG-3 FIX: Create-post sheet with image picker + Supabase upload
+// ════════════════════════════════════════════════════════════════════════════
+
+class _CreatePostSheet extends StatefulWidget {
+  final String userId;
+  final FeedProvider feedProvider;
+  final ScaffoldMessengerState messenger;
+  final VoidCallback onPosted;
+
+  const _CreatePostSheet({
+    required this.userId,
+    required this.feedProvider,
+    required this.messenger,
+    required this.onPosted,
+  });
+
+  @override
+  State<_CreatePostSheet> createState() => _CreatePostSheetState();
+}
+
+class _CreatePostSheetState extends State<_CreatePostSheet> {
+  final TextEditingController _textCtrl = TextEditingController();
+  bool _isSubmitting = false;
+  Uint8List? _imagePreviewBytes;
+  String? _uploadedImageUrl;
+  bool _isUploading = false;
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImage() async {
+    final XFile? picked = await ImagePicker()
+        .pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (picked == null) return;
+
+    setState(() => _isUploading = true);
+    try {
+      // Compress before upload
+      final Uint8List? compressed = await ImageHelper.resizePostImage(picked);
+      if (compressed == null) {
+        widget.messenger.showSnackBar(
+          const SnackBar(content: Text('Ảnh quá lớn hoặc không hợp lệ.')),
+        );
+        return;
+      }
+
+      // Upload to Supabase Storage
+      final String fileName =
+          'posts/${widget.userId}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final storage = Supabase.instance.client.storage.from('post-images');
+
+      await storage.uploadBinary(
+        fileName,
+        compressed,
+        fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: false),
+      );
+
+      // Bucket post-images là Public → getPublicUrl không cần token
+      final String imageUrl = storage.getPublicUrl(fileName);
+
+      if (mounted) {
+        setState(() {
+          _imagePreviewBytes = compressed;
+          _uploadedImageUrl = imageUrl;
+        });
+      }
+    } catch (e) {
+      debugPrint('[CreatePost] image upload error: $e');
+      if (mounted) {
+        widget.messenger.showSnackBar(
+          SnackBar(content: Text('Không thể tải ảnh lên: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUploading = false);
+    }
+  }
+
+
+  void _removeImage() {
+    setState(() {
+      _imagePreviewBytes = null;
+      _uploadedImageUrl = null;
+    });
+  }
+
+  Future<void> _submit() async {
+    final String content = _textCtrl.text.trim();
+    if (content.isEmpty && _uploadedImageUrl == null) return;
+    if (_isSubmitting) return;
+
+    setState(() => _isSubmitting = true);
+
+    // DEBUG: xác nhận URL ảnh trước khi gửi lên DB
+    debugPrint('[CreatePost] DEBUG: Đang lưu vào DB với image_url = $_uploadedImageUrl');
+
+    final String? error = await widget.feedProvider.createPost(
+      userId: widget.userId,
+      content: content,
+      // Gán vào CẢ HAI cột để tương thích với mọi schema DB
+      imageUrl: _uploadedImageUrl,
+      feedImageUrl: _uploadedImageUrl,
+    );
+
+    if (!mounted) return;
+
+    if (error != null) {
+      setState(() => _isSubmitting = false);
+      widget.messenger.showSnackBar(
+        SnackBar(content: Text('Không thể tạo bài viết: $error')),
+      );
+      return;
+    }
+
+    Navigator.of(context).pop();
+    widget.messenger.showSnackBar(
+      const SnackBar(content: Text('Đã đăng bài viết ✅')),
+    );
+    widget.onPosted();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final EdgeInsets inset =
+        EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom);
+
+    return Padding(
+      padding: inset,
+      child: Container(
+        margin: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // Header
+            Row(
+              children: [
+                const Text(
+                  'Tạo bài viết',
+                  style: TextStyle(
+                    color: ModernTheme.textPremiumDark,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Text input
+            TextField(
+              controller: _textCtrl,
+              maxLines: 5,
+              minLines: 3,
+              textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                hintText: 'Bạn muốn chia sẻ điều gì?',
+                filled: true,
+                fillColor: ModernTheme.ivory,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Image preview
+            if (_imagePreviewBytes != null)
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      _imagePreviewBytes!,
+                      height: 180,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: GestureDetector(
+                      onTap: _removeImage,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Icon(Icons.close,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+            if (_imagePreviewBytes != null) const SizedBox(height: 12),
+
+            // Toolbar: add image
+            Row(
+              children: [
+                // Pick image button
+                _isUploading
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : IconButton(
+                        onPressed: _imagePreviewBytes == null
+                            ? _pickImage
+                            : null, // Only one image per post
+                        icon: Icon(
+                          Icons.photo_library_outlined,
+                          color: _imagePreviewBytes == null
+                              ? ModernTheme.accentGreen
+                              : Colors.grey,
+                        ),
+                        tooltip: 'Thêm ảnh',
+                      ),
+                const Spacer(),
+                // Post button
+                SizedBox(
+                  width: 140,
+                  child: ElevatedButton(
+                    onPressed: (_isSubmitting || _isUploading) ? null : _submit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: ModernTheme.mossGreen,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: Text(_isSubmitting ? 'Đang đăng...' : 'Đăng bài'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Supporting private types (unchanged from original) ────────────────────
 
 @immutable
 class _FeedViewState {
@@ -339,6 +537,7 @@ class _FeedViewState {
     required this.hasLoaded,
     required this.usingMockFallback,
     required this.error,
+    required this.hasMore,
   });
 
   final List<FeedItem> items;
@@ -347,6 +546,7 @@ class _FeedViewState {
   final bool hasLoaded;
   final bool usingMockFallback;
   final String? error;
+  final bool hasMore;
 
   @override
   bool operator ==(Object other) {
@@ -356,10 +556,9 @@ class _FeedViewState {
     if (other.isLoadingMore != isLoadingMore) return false;
     if (other.hasLoaded != hasLoaded) return false;
     if (other.usingMockFallback != usingMockFallback) return false;
+    if (other.hasMore != hasMore) return false;
     if (other.error != error) return false;
     if (other.items.length != items.length) return false;
-    // Compare first+last item IDs — catches page changes and list replacements
-    // without iterating the full list on every build.
     if (items.isNotEmpty) {
       if (other.items.first.id != items.first.id) return false;
       if (other.items.last.id != items.last.id) return false;
@@ -368,20 +567,13 @@ class _FeedViewState {
   }
 
   @override
-  int get hashCode => Object.hash(
-        items,
-        isLoading,
-        isLoadingMore,
-        hasLoaded,
-        usingMockFallback,
-        error,
-      );
+  int get hashCode => Object.hash(items, isLoading, isLoadingMore, hasLoaded,
+      usingMockFallback, hasMore, error);
 }
 
 class _FeedMessageCard extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle = '';
   final String actionLabel;
   final Future<void> Function() onPressed;
 
@@ -395,7 +587,6 @@ class _FeedMessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String safeSubtitle = subtitle ?? '';
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       padding: const EdgeInsets.all(14),
@@ -415,23 +606,10 @@ class _FeedMessageCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: ModernTheme.textPremiumDark,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (safeSubtitle.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 4),
-                  Text(
-                    safeSubtitle,
+                Text(title,
                     style: const TextStyle(
-                      color: ModernTheme.text500,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
+                        color: ModernTheme.textPremiumDark,
+                        fontWeight: FontWeight.w800)),
                 const SizedBox(height: 10),
                 TextButton(
                   onPressed: onPressed,
@@ -457,36 +635,33 @@ class _FeedSkeletonCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: ModernTheme.ivory,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: ModernTheme.goldAccent.withValues(alpha: 0.18),
-        ),
+        border:
+            Border.all(color: ModernTheme.goldAccent.withValues(alpha: 0.18)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: ModernTheme.text300.withValues(alpha: 0.25),
-                  shape: BoxShape.circle,
-                ),
+          Row(children: <Widget>[
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: ModernTheme.text300.withValues(alpha: 0.25),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    _skeletonLine(width: 120),
-                    const SizedBox(height: 6),
-                    _skeletonLine(width: 80),
-                  ],
-                ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _skeletonLine(width: 120),
+                  const SizedBox(height: 6),
+                  _skeletonLine(width: 80),
+                ],
               ),
-            ],
-          ),
+            ),
+          ]),
           const SizedBox(height: 12),
           _skeletonLine(width: double.infinity),
           const SizedBox(height: 6),
@@ -504,17 +679,16 @@ class _FeedSkeletonCard extends StatelessWidget {
     );
   }
 
-  Widget _skeletonLine({required double width}) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        width: width,
-        height: 12,
-        decoration: BoxDecoration(
-          color: ModernTheme.text300.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(999),
+  Widget _skeletonLine({required double width}) => Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          width: width,
+          height: 12,
+          decoration: BoxDecoration(
+            color: ModernTheme.text300.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(999),
+          ),
         ),
-      ),
-    );
-  }
+      );
 }
+

@@ -20,14 +20,16 @@ class _AdminApprovalScreenState extends State<AdminApprovalScreen> {
   }
 
   Future<void> _load() async {
+    final auth = context.read<AuthProvider>();
     setState(() => _isLoading = true);
-    _pending = await context.read<AuthProvider>().getPendingOwners();
+    _pending = await auth.getPendingOwners();
     if (mounted) setState(() => _isLoading = false);
   }
 
   Future<void> _approve(String userId, String name) async {
+    final auth = context.read<AuthProvider>();
     try {
-      await context.read<AuthProvider>().updateUserVerification(userId, true);
+      await auth.updateUserVerification(userId, true);
       if (!mounted) return;
       setState(() => _pending.removeWhere((p) => p['id'] == userId));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(

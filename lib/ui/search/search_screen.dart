@@ -7,7 +7,7 @@ import '../../data/models/user_model.dart';
 import '../../data/models/court_model.dart';
 import '../community/player_profile_screen.dart';
 import '../map/court_detail_screen.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:pickleball_app/l10n/app_localizations.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -82,8 +82,9 @@ class _SearchScreenState extends State<SearchScreen>
       final results = await Future.wait([
         _supabase
             .from('profiles')
-            .select('id, display_name, avatar_url, elo_rating, wins, matches_played')
-            .ilike('display_name', '%$q%')
+            .select(
+                'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at, matches_played')
+            .or('display_name.ilike.%$q%,phone.ilike.%$q%')
             .limit(20),
         _supabase
             .from('courts')
@@ -193,7 +194,7 @@ class _HistoryPrompt extends StatelessWidget {
         Text(AppLocalizations.of(context)!.searchPlayersCourts,
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
         const SizedBox(height: 6),
-        Text('Start typing to search',
+        Text('Bắt đầu nhập để tìm kiếm',
             style: TextStyle(color: Colors.grey.shade500, fontSize: 13)),
       ]));
     }
@@ -222,21 +223,7 @@ class _HistoryPrompt extends StatelessWidget {
   }
 }
 
-class _EmptyPrompt extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(Icons.search, size: 72, color: Colors.grey.shade300),
-          const SizedBox(height: 14),
-          Text(AppLocalizations.of(context)!.searchPlayersCourts,
-              style: const TextStyle(fontSize: 17, color: ModernTheme.textPremiumDark,
-                  fontWeight: FontWeight.w500)),
-          const SizedBox(height: 6),
-          const Text('Start typing to find people or venues',
-              style: TextStyle(color: Colors.grey, fontSize: 13)),
-        ]),
-      );
-}
+
 
 class _PlayerResults extends StatelessWidget {
   final List<AppUser> players;
@@ -246,8 +233,10 @@ class _PlayerResults extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (searching) return const Center(child: CircularProgressIndicator());
-    if (players.isEmpty) return Center(
+    if (players.isEmpty) {
+      return Center(
         child: Text(AppLocalizations.of(context)!.noPlayersFound, style: const TextStyle(color: Colors.grey)));
+    }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: players.length,
@@ -274,6 +263,13 @@ class _PlayerResults extends StatelessWidget {
               const SizedBox(width: 6),
               Text('${p.eloRating} ELO',
                   style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              if (p.phoneNumber != null && p.phoneNumber!.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                const Icon(Icons.phone_outlined, size: 11, color: Colors.grey),
+                const SizedBox(width: 2),
+                Text(p.phoneNumber!,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
             ]),
             trailing: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Text('${p.wins}W', style: const TextStyle(fontWeight: FontWeight.bold,
@@ -306,8 +302,10 @@ class _CourtResults extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (searching) return const Center(child: CircularProgressIndicator());
-    if (courts.isEmpty) return Center(
+    if (courts.isEmpty) {
+      return Center(
         child: Text(AppLocalizations.of(context)!.noCourtsFound, style: const TextStyle(color: Colors.grey)));
+    }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: courts.length,

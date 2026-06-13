@@ -26,15 +26,23 @@ class NotificationProvider extends ChangeNotifier {
   RealtimeChannel? _channel;
   String? _subscribedUserId;
   bool _hasNewRealtime = false;
+  bool _hasNewMatchEvent = false;
 
   List<AppNotification> get notifications => _notifications;
   bool get isLoading => _isLoading && !_hasLoadedCache;
   int get unreadCount => _notifications.where((n) => !n.isRead).length;
   bool get hasNewRealtime => _hasNewRealtime;
+  bool get hasNewMatchEvent => _hasNewMatchEvent;
 
   void clearNewRealtimeFlag() {
     if (!_hasNewRealtime) return;
     _hasNewRealtime = false;
+    notifyListeners();
+  }
+
+  void clearMatchEventFlag() {
+    if (!_hasNewMatchEvent) return;
+    _hasNewMatchEvent = false;
     notifyListeners();
   }
 
@@ -258,7 +266,10 @@ class NotificationProvider extends ChangeNotifier {
     }
     _notifications.insert(0, notif);
     _hasNewRealtime = true;
-      AppSoundService.play(AppSound.notificationPop); // Kích hoạt badge pulse
+    if (notif.entityType == 'match') {
+      _hasNewMatchEvent = true;
+    }
+    AppSoundService.play(AppSound.notificationPop); // Kích hoạt badge pulse
     _saveCache(_notifications);
     notifyListeners();
   }
@@ -280,23 +291,29 @@ class NotificationProvider extends ChangeNotifier {
     try {
       final supabase = Supabase.instance.client;
       final finalBody = body ?? '';
+      
+      // Call canonical RPC with exactly 10 parameters and guaranteed non-nulls
       final result = await supabase.rpc('create_notification', params: {
         'p_user_id': userId,
         'p_type': type,
-        'p_entity_type': entityType,
-        'p_entity_id': entityId,
+        'p_entity_type': entityType ?? 'system',
+        'p_entity_id': entityId?.toString() ?? '',
         'p_actor_id': actorId,
-        'p_actor_name': actorName,
-        'p_actor_avatar': actorAvatar,
-        'p_title': title,
+        'p_actor_name': actorName ?? '',
+        'p_actor_avatar': actorAvatar ?? '',
+        'p_title': title ?? '',
         'p_body': finalBody,
-        'p_message': finalBody,
-        'p_data': data,
+        'p_data': data ?? {},
       });
-      final isRateLimited = result == null || (result as List).isEmpty;
-      debugPrint('[NotificationProvider] RPC: ${isRateLimited ? "rate-limited" : "ok ${result.first['id']}"}');
+
+      if (result == null) {
+        debugPrint('[NotificationProvider] RPC returned null - possibly insert failed or rate-limited.');
+      } else {
+        debugPrint('[NotificationProvider] Notification created: $result');
+      }
     } catch (e) {
-      debugPrint('[NotificationProvider] addNotification: $e');
+      debugPrint('[NotificationProvider] CRITICAL: addNotification failed: $e');
+      // We do not rethrow here to keep the parent transaction (like payment) alive
     }
   }
 
@@ -337,6 +354,43 @@ class NotificationProvider extends ChangeNotifier {
   }
 
   // ── Mark as read ──────────────────────────────────────────────
+
+  Future<void> markByEntityAsRead(String entityType, String entityId) async {
+    if (_subscribedUserId == null) return;
+    
+    final now = DateTime.now();
+    bool changed = false;
+
+    // Local update
+    for (var i = 0; i < _notifications.length; i++) {
+      final n = _notifications[i];
+      if (!n.isRead && n.entityType == entityType && n.entityId == entityId) {
+        _notifications[i] = n.copyWith(isRead: true, readAt: now);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      notifyListeners();
+      await _saveCache(_notifications);
+
+      try {
+        await _supabase
+            .from('notifications')
+            .update({
+              'is_read': true, 
+              'read': true, 
+              'read_at': now.toIso8601String()
+            })
+            .eq('user_id', _subscribedUserId!)
+            .eq('entity_type', entityType)
+            .eq('entity_id', entityId)
+            .eq('is_read', false);
+      } catch (e) {
+        debugPrint('[NotificationProvider] markByEntityAsRead DB error: $e');
+      }
+    }
+  }
 
   Future<void> markAsRead(String notificationId) async {
     final idx = _notifications.indexWhere((n) => n.id == notificationId);

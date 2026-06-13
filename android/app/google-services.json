@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1015220180991",
+    "project_id": "pickleball-853fa",
+    "storage_bucket": "pickleball-853fa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1015220180991:android:b4e90c1c428eabe790b9ca",
+        "android_client_info": {
+          "package_name": "com.example.pickleball_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzdhsTU4LaefgWkeY57ZfebKm13MuPwQ4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

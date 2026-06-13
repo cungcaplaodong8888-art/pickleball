@@ -103,7 +103,7 @@ class _AlbumTabState extends State<AlbumTab> {
                 child: const Text('Bỏ qua')),
             ElevatedButton(
                 onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                child: const Text('Upload')),
+                child: const Text('Tải lên')),
           ],
         );
       },

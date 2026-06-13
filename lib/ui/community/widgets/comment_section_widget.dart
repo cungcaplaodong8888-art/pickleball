@@ -78,11 +78,12 @@ class _CommentSectionWidgetState extends State<CommentSectionWidget> {
     if (text.isEmpty) return;
 
     final userId = widget.currentUserId ?? context.read<AuthProvider>().user?.id;
+    final commentsProvider = context.read<CommentsProvider>();
     if (userId == null) return;
 
     setState(() => _sending = true);
     try {
-      await context.read<CommentsProvider>().addComment(
+      await commentsProvider.addComment(
             postId: widget.postId,
             userId: userId,
             text: text,
@@ -167,8 +168,11 @@ class _CommentSectionWidgetState extends State<CommentSectionWidget> {
                   onLike: (c) => provider.toggleLike(widget.postId, c),
                   onDelete: (c) => provider.deleteComment(widget.postId, c.id),
                   onToggleExpand: (id) => setState(() {
-                    if (_expandedIds.contains(id)) _expandedIds.remove(id);
-                    else _expandedIds.add(id);
+                    if (_expandedIds.contains(id)) {
+                      _expandedIds.remove(id);
+                    } else {
+                      _expandedIds.add(id);
+                    }
                   }),
                 ),
               ),

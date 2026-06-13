@@ -31,8 +31,6 @@ enum AppSound {
   // UI
   notificationPop,
   achievementUnlocked,
-  walletDeposit,
-  walletError,
   tabSwitch,
 
   // Revenue
@@ -67,9 +65,6 @@ const _soundConfigs = {
   AppSound.notificationPop: _SoundConfig('notification.mp3', _HapticType.light),
   AppSound.achievementUnlocked:
       _SoundConfig('achievement.mp3', _HapticType.heavy),
-  AppSound.walletDeposit:
-      _SoundConfig('wallet_success.mp3', _HapticType.medium),
-  AppSound.walletError: _SoundConfig('error.mp3', _HapticType.heavy),
   AppSound.tabSwitch: _SoundConfig('tab_switch.mp3', _HapticType.selection),
   AppSound.newOrder:
       _SoundConfig('wallet_success.mp3', _HapticType.medium), // ting ting!
@@ -88,9 +83,8 @@ class AppSoundService {
   /// Khởi tạo và nạp sẵn (warm-up) âm thanh để giảm latency
   static Future<void> init() async {
     if (_initialized) return;
-    // 🚫 Skip audio init on Web (Chrome Autoplay policy)
     if (kIsWeb) {
-      debugPrint('[Sound] Web platform detected — audio disabled.');
+      debugPrint('[Sound] Web platform — audio disabled.');
       _soundEnabled = false;
       _initialized = true;
       return;
@@ -101,27 +95,28 @@ class AppSoundService {
       _soundEnabled = prefs.getBool(_prefSoundKey) ?? true;
       _hapticEnabled = prefs.getBool('notif_vibration') ?? true;
 
-      // 🔥 WARM UP — Nạp sẵn audio sources vào bộ nhớ
+      // Kiểm tra file âm thanh có tồn tại không
       if (_soundEnabled) {
-        final warmUpPlayer = AudioPlayer();
-        for (var config in _soundConfigs.values) {
-          final fileName = config.file.toLowerCase();
-          final source = AssetSource('sounds/$fileName');
-          _sources[config.file] = source;
-
-          warmUpPlayer.setSource(source).catchError((e) {
-            debugPrint('[Sound] Warm-up skipped for $fileName: $e');
-          });
+        try {
+          await rootBundle.load('assets/sounds/like.mp3');
+          // File tồn tại — warm up bình thường
+          for (var config in _soundConfigs.values) {
+            _sources[config.file] = AssetSource('sounds/${config.file.toLowerCase()}');
+          }
+          debugPrint('[Sound] Assets OK — sound enabled');
+        } catch (_) {
+          // Thư mục trống hoặc file không tồn tại
+          _soundEnabled = false;
+          debugPrint('[Sound] ⚠️ assets/sounds/ trống — sound disabled tạm thời');
         }
-        Future.delayed(
-            const Duration(seconds: 2), () => warmUpPlayer.dispose());
       }
 
       _initialized = true;
-      debugPrint(
-          '[Sound] Initialized (Sound: $_soundEnabled, Haptic: $_hapticEnabled)');
+      debugPrint('[Sound] Initialized (Sound: $_soundEnabled, Haptic: $_hapticEnabled)');
     } catch (e) {
       debugPrint('[Sound] Init error: $e');
+      _soundEnabled = false;
+      _initialized = true;
     }
   }
 

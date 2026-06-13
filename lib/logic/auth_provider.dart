@@ -1,12 +1,18 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/models/user_model.dart';
 import '../core/services/app_sound_service.dart';
+import '../core/push_notification_service.dart';
+import 'notification_provider.dart';
 
 class AuthProvider extends ChangeNotifier {
   final _supabase = Supabase.instance.client;
   AppUser? _user;
   bool _isLoading = false;
+  // Prevents concurrent _loadProfile calls (signIn + onAuthStateChange fire
+  // simultaneously after a successful login, causing a double DB fetch and
+  // two rapid notifyListeners() calls that can confuse the router).
+  bool _isProfileLoading = false;
   String? _errorMessage;
   RealtimeChannel? _profileSubscription;
   bool _justRegisteredAsOwner = false; // Tránh redirect về login ngay sau khi chủ sân vừa đăng ký.
@@ -20,6 +26,18 @@ class AuthProvider extends ChangeNotifier {
   int _avatarVersion = 0;
   int get avatarVersion => _avatarVersion;
 
+  // ─── Login success callback ───────────────────────────────────────────────
+  // Registered by PlayerHomeScreen (or any caller) to trigger feed preload
+  // immediately after a successful login, without coupling AuthProvider to
+  // FeedProvider or requiring a BuildContext inside this class.
+  //
+  // Usage (in PlayerHomeScreen.initState or didChangeDependencies):
+  //   context.read<AuthProvider>().onLoginSuccess = (userId) {
+  //     context.read<FeedProvider>().preloadForUser(userId);
+  //   };
+  void Function(String userId)? onLoginSuccess;
+  // ─────────────────────────────────────────────────────────────────────────
+
   void incrementAvatarVersion() {
     _avatarVersion++;
     notifyListeners();
@@ -29,9 +47,11 @@ class AuthProvider extends ChangeNotifier {
     _init();
     _supabase.auth.onAuthStateChange.listen((data) async {
       final supaUser = data.session?.user;
+      debugPrint('[AuthProvider] onAuthStateChange userId=${supaUser?.id ?? 'null'}');
       if (supaUser != null) {
         await _loadProfile(supaUser, forceRefresh: true);
         _subscribeToProfile(supaUser.id);
+        PushNotificationService.initForUser(supaUser.id);
       } else {
         _user = null;
         _unsubscribeFromProfile();
@@ -42,13 +62,24 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> _init() async {
     final supaUser = _supabase.auth.currentUser;
+    debugPrint('[AuthProvider] restoreSession userId=${supaUser?.id ?? 'null'}');
     if (supaUser != null) {
       await _loadProfile(supaUser, forceRefresh: true);
       _subscribeToProfile(supaUser.id);
+      PushNotificationService.initForUser(supaUser.id);
     }
   }
 
   Future<void> _loadProfile(User supaUser, {bool forceRefresh = false}) async {
+    // Concurrency guard: if a profile load is already in-flight, skip this
+    // redundant call.  This prevents the race where signIn() and
+    // onAuthStateChange both call _loadProfile at the same time, resulting in
+    // two DB round-trips and two rapid notifyListeners() calls.
+    if (_isProfileLoading) {
+      debugPrint('[AuthProvider] _loadProfile skipped — already in flight');
+      return;
+    }
+    _isProfileLoading = true;
     try {
       if (forceRefresh) {
         _user = null;
@@ -60,25 +91,9 @@ class AuthProvider extends ChangeNotifier {
           .eq('id', supaUser.id)
           .maybeSingle();
 
-      // Ưu tiên role từ DB, fallback sang metadata rồi mặc định là player.
-      final metaRole = (supaUser.userMetadata?['role'] as String?)
-              ?.trim()
-              .toLowerCase() ??
-          'player';
-
       if (data != null) {
         final dbRole = (data['role'] as String?)?.trim().toLowerCase() ?? '';
-        final roleStr = dbRole.isNotEmpty ? dbRole : metaRole;
-
-        // Backfill role nếu DB còn trống.
-        if (dbRole.isEmpty) {
-          try {
-            await _supabase
-                .from('profiles')
-                .update({'role': roleStr})
-                .eq('id', supaUser.id);
-          } catch (_) {}
-        }
+        final roleStr = dbRole.isNotEmpty ? dbRole : 'player';
 
         _user = AppUser.fromJson({
           ...data,
@@ -86,19 +101,18 @@ class AuthProvider extends ChangeNotifier {
           'role': roleStr,
         });
       } else {
-        // Tạo profile mặc định.
+        // Tạo profile mặc định nếu chưa có trên DB.
         final displayName =
             (supaUser.userMetadata?['display_name'] as String?)?.trim() ??
                 supaUser.email?.split('@').first ??
                 'User';
-        final isOwner = metaRole == 'owner';
+        
         final newProfile = {
           'id':             supaUser.id,
           'display_name':   displayName,
-          'role':           metaRole,
-          'is_verified':    !isOwner,
           'elo_rating':     1000,
           'wins':           0,
+          'trận thắng':     0, // TODO: Remove in Phase 3
           'matches_played': 0,
           'created_at':     DateTime.now().toIso8601String(),
         };
@@ -110,6 +124,7 @@ class AuthProvider extends ChangeNotifier {
         _user = AppUser.fromJson({
           ...newProfile,
           'email': supaUser.email ?? '',
+          'role': 'player', // Default local role, DB will define actual role
         });
       }
     } catch (e) {
@@ -122,6 +137,8 @@ class AuthProvider extends ChangeNotifier {
             supaUser.email?.split('@').first ??
             'User',
       );
+    } finally {
+      _isProfileLoading = false;
     }
     notifyListeners();
   }
@@ -166,9 +183,19 @@ class AuthProvider extends ChangeNotifier {
       if (res.user != null) {
         _justRegisteredAsOwner = false;
         await _loadProfile(res.user!, forceRefresh: true);
-        debugPrint('[Auth] Login Success -> role: ${_user?.role.name}, id: ${_user?.id}');
+        debugPrint('[Auth] Login Success -> role: ${_user?.role}, id: ${_user?.id}');
+        // Trigger feed preload via registered callback (if any).
+        // This warms the cache immediately after login so the feed screen
+        // appears instantly without a loading spinner.
+        final String uid = res.user!.id;  // id is always a non-null String
+        if (uid.isNotEmpty) {
+          onLoginSuccess?.call(uid);
+        }
+        // Play success sound only when we truly have a logged-in user.
+        // Moved inside the null-check so it never fires on a null user.
+        AppSoundService.play(AppSound.loginSuccess);
+        PushNotificationService.initForUser(uid);
       }
-      AppSoundService.play(AppSound.loginSuccess);
       return res;
     } catch (e) {
       _errorMessage = _parseError(e);
@@ -196,18 +223,18 @@ class AuthProvider extends ChangeNotifier {
         },
       );
       if (res.user != null) {
-        final isVerified = !isOwner;
         await _supabase.from('profiles').upsert({
           'id': res.user!.id,
           'display_name': displayName,
-          'role': roleStr,
-          'is_verified': isVerified,
+          'role': roleStr, // Passing intent to DB; DB trigger will enforce is_verified = false for owners
           'elo_rating': 1000,
           'wins': 0,
+          'trận thắng': 0, // TODO: Remove in Phase 3
           'matches_played': 0,
           if (phoneNumber != null && phoneNumber.isNotEmpty) 'phone': phoneNumber,
         });
         _justRegisteredAsOwner = isOwner;
+        PushNotificationService.initForUser(res.user!.id);
         if (res.session != null) {
           await _loadProfile(res.user!, forceRefresh: true);
         } else {
@@ -215,7 +242,7 @@ class AuthProvider extends ChangeNotifier {
             id: res.user!.id,
             email: email,
             displayName: displayName,
-            role: isOwner ? UserRole.owner : UserRole.player,
+            role: isOwner ? 'owner' : 'player',
             isVerified: isVerified,
             phoneNumber: phoneNumber,
           );
@@ -260,7 +287,14 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final String? uid = _supabase.auth.currentUser?.id;
+    if (uid != null) {
+      await PushNotificationService.clearFcmToken(uid);
+    }
     await _supabase.auth.signOut();
+    // Clear the login callback so it doesn't fire for a stale closure.
+    onLoginSuccess = null;
+    debugPrint('[Auth] signed out — userId=${uid ?? 'none'}');
   }
 
   Future<void> refreshProfile({bool forceRefresh = false}) async {
@@ -285,6 +319,7 @@ class AuthProvider extends ChangeNotifier {
 
   /// Admin: duyệt hoặc thu hồi xác minh chủ sân.
   Future<void> updateUserVerification(String userId, bool status) async {
+    if (userId.trim().isEmpty) return;
     try {
       await _supabase
           .from('profiles')
@@ -317,8 +352,9 @@ class AuthProvider extends ChangeNotifier {
     final str = e.toString().toLowerCase();
     if (str.contains('invalid login')) return 'Invalid email or password.';
     if (str.contains('email already')) return 'Account already exists.';
-    if (str.contains('weak password'))
+    if (str.contains('weak password')) {
       return 'Password must be at least 6 characters.';
+    }
     return e.toString();
   }
 

@@ -1,4 +1,22 @@
-﻿import 'package:flutter/material.dart';
+// ════════════════════════════════════════════════════════════════════════════
+// lib/ui/auth/register_screen.dart  — FIXED
+// ════════════════════════════════════════════════════════════════════════════
+//
+// BUG-FIX LOG (BUG-5):
+//  _register() called context.read<AuthProvider>() AFTER an await without a
+//  mounted check in between, causing "widget unmounted" crash if the router
+//  navigated away (e.g. onAuthStateChange fired) before signUp() returned.
+//
+//  Fixes applied:
+//  1. Capture `auth` ref BEFORE the await so we never call context.read after.
+//  2. Add `if (!mounted) return;` immediately after every await.
+//  3. Remove manual context.go('/home') — GoRouter's refreshListenable already
+//     handles navigation, exactly like the login_screen fix.
+//  4. Keep context.go('/pending-approval') for owner path because the router
+//     can't infer "just registered, stay on pending" without the explicit push.
+// ════════════════════════════════════════════════════════════════════════════
+
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/modern_theme.dart';
@@ -71,8 +89,13 @@ class _RegisterScreenState extends State<RegisterScreen>
 
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
+
+    // BUG-5 FIX: Capture auth ref BEFORE any await so we never touch
+    // context after the widget might have been unmounted.
+    final auth = context.read<AuthProvider>();
+
     try {
-      await context.read<AuthProvider>().signUp(
+      await auth.signUp(
         _emailCtrl.text.trim().toLowerCase(),
         _passCtrl.text.trim(),
         _nameCtrl.text.trim(),
@@ -80,25 +103,36 @@ class _RegisterScreenState extends State<RegisterScreen>
         phoneNumber: _isOwner ? _phoneCtrl.text.trim() : null,
       );
       debugPrint('[Register] signUp done - isOwner: $_isOwner');
+
+      // ── GUARD 1 ─────────────────────────────────────────────────────────
+      // GoRouter's refreshListenable fires when AuthProvider.notifyListeners()
+      // is called inside signUp(), potentially navigating away before we
+      // get here. Always check mounted after every await.
       if (!mounted) return;
 
       if (_isOwner) {
-        // Chủ sân đi vào màn chờ phê duyệt ngay sau khi đăng ký.
+        // Owner needs explicit navigation — router can't detect "just
+        // registered" state without justRegisteredAsOwner flag.
         context.go('/pending-approval');
       } else {
-        final auth = context.read<AuthProvider>();
-        if (auth.isAuthenticated) {
-          context.go('/home');
-        } else {
+        // For normal players: if auth succeeded the router already navigated
+        // to /home via refreshListenable. If session is email-confirm-pending,
+        // show the verify-email screen instead.
+        if (!auth.isAuthenticated) {
           setState(() => _registered = true);
         }
+        // If auth.isAuthenticated == true, router handles /home redirect —
+        // no manual context.go('/home') needed (avoids double-nav crash).
       }
     } catch (e) {
-      debugPrint('Error during registration: $e');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(context.read<AuthProvider>().errorMessage ?? e.toString()),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating));
+      debugPrint('[Register] error: $e');
+      // ── GUARD (catch) ────────────────────────────────────────────────────
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(auth.errorMessage ?? e.toString()),
+        backgroundColor: Colors.red,
+        behavior: SnackBarBehavior.floating,
+      ));
     }
   }
 
@@ -205,8 +239,9 @@ class _RegisterScreenState extends State<RegisterScreen>
                           autofillHints: const [AutofillHints.newPassword],
                           onChanged: _checkStrength,
                           validator: (v) {
-                            if (v == null || v.length < 6)
+                            if (v == null || v.length < 6) {
                               return 'Min. 6 characters';
+                            }
                             return null;
                           }),
 
@@ -267,7 +302,6 @@ class _RegisterScreenState extends State<RegisterScreen>
                             _TypeBtn('Court Owner', Icons.location_on_rounded,
                                 _isOwner, () => setState(() { _isOwner = true; })),
                           ]),
-                          // ThÃ´ng bÃ¡o khi chá»n Court Owner
                           if (_isOwner) ...[
                             const SizedBox(height: 10),
                             Container(
@@ -281,13 +315,12 @@ class _RegisterScreenState extends State<RegisterScreen>
                                 Icon(Icons.info_outline_rounded, color: ModernTheme.accentGreen, size: 14),
                                 SizedBox(width: 8),
                                 Expanded(child: Text(
-                                  'TÃ i khoáº£n Chá»§ sÃ¢n cáº§n Ä‘Æ°á»£c Admin phÃª duyá»‡t trÆ°á»›c khi sá»­ dá»¥ng.',
+                                  'Tài khoản Chủ sân cần được Admin phê duyệt trước khi sử dụng.',
                                   style: TextStyle(color: ModernTheme.accentGreen, fontSize: 11, height: 1.4),
                                 )),
                               ]),
                             ),
                           ],
-                          // Ã” nháº­p sá»‘ Ä‘iá»‡n thoáº¡i â€” báº¯t buá»™c khi Ä‘Äƒng kÃ½ chá»§ sÃ¢n
                           if (_isOwner) ...[
                             const SizedBox(height: 12),
                             TextFormField(
@@ -296,13 +329,13 @@ class _RegisterScreenState extends State<RegisterScreen>
                               style: const TextStyle(color: Colors.white, fontSize: 15),
                               validator: (v) {
                                 if (_isOwner) {
-                                  if (v == null || v.trim().isEmpty) return 'Vui lÃ²ng nháº­p sá»‘ Ä‘iá»‡n thoáº¡i';
-                                  if (v.trim().length < 9) return 'Sá»‘ Ä‘iá»‡n thoáº¡i khÃ´ng há»£p lá»‡';
+                                  if (v == null || v.trim().isEmpty) return 'Vui lòng nhập số điện thoại';
+                                  if (v.trim().length < 9) return 'Số điện thoại không hợp lệ';
                                 }
                                 return null;
                               },
                               decoration: InputDecoration(
-                                labelText: 'Sá»‘ Ä‘iá»‡n thoáº¡i *',
+                                labelText: 'Số điện thoại *',
                                 hintText: '0912 345 678',
                                 prefixIcon: const Icon(Icons.phone_outlined, color: Colors.white38, size: 20),
                                 filled: true,
@@ -332,7 +365,6 @@ class _RegisterScreenState extends State<RegisterScreen>
                       ),
                       const SizedBox(height: 20),
 
-                      // Register button
                       Consumer<AuthProvider>(
                         builder: (ctx, auth, _) => AppButton(
                           label: 'Create Account',
@@ -343,7 +375,6 @@ class _RegisterScreenState extends State<RegisterScreen>
                       ),
                       const SizedBox(height: 18),
 
-                      // Login link
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text('Already have an account?',
                             style: TextStyle(
@@ -370,7 +401,8 @@ class _RegisterScreenState extends State<RegisterScreen>
   }
 }
 
-// â”€â”€ Type toggle button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Supporting widgets (unchanged) ────────────────────────────────────────
+
 class _TypeBtn extends StatelessWidget {
   final String label; final IconData icon;
   final bool selected; final VoidCallback onTap;
@@ -408,7 +440,6 @@ class _TypeBtn extends StatelessWidget {
       );
 }
 
-// â”€â”€ Shared field widget â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 class _Field extends StatelessWidget {
   final TextEditingController ctrl;
   final String label, hint; final IconData icon;
@@ -450,8 +481,7 @@ class _Field extends StatelessWidget {
               borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1))),
           focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(
-                  color: ModernTheme.accentGreen, width: 2)),
+              borderSide: const BorderSide(color: ModernTheme.accentGreen, width: 2)),
           errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: const BorderSide(color: Colors.red, width: 1.5)),
@@ -465,41 +495,6 @@ class _Field extends StatelessWidget {
       );
 }
 
-// â”€â”€ Gradient Button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-class _GradientBtn extends StatelessWidget {
-  final String label; final IconData icon;
-  final bool loading; final VoidCallback onTap;
-  const _GradientBtn({required this.label, required this.icon,
-      required this.loading, required this.onTap});
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: loading ? null : onTap,
-        child: Container(
-          height: 54,
-          decoration: BoxDecoration(
-            gradient: loading
-                ? const LinearGradient(colors: [Colors.grey, Colors.grey])
-                : ModernTheme.primaryGradient,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: loading ? [] : [BoxShadow(
-                color: ModernTheme.accentGreen.withValues(alpha: 0.3),
-                blurRadius: 12, offset: const Offset(0, 4))],
-          ),
-          child: loading
-              ? const Center(child: SizedBox(width: 22, height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.5,
-                      color: Colors.white)))
-              : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(icon, color: Colors.white, size: 18),
-                  const SizedBox(width: 10),
-                  Text(label, style: const TextStyle(color: Colors.white,
-                      fontWeight: FontWeight.w700, fontSize: 16)),
-                ]),
-        ),
-      );
-}
-
-// â”€â”€ Verify Email Screen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 class _VerifyEmailScreen extends StatelessWidget {
   final String email;
   const _VerifyEmailScreen({required this.email});
@@ -562,5 +557,3 @@ class _VerifyEmailScreen extends StatelessWidget {
         ),
       );
 }
-
-

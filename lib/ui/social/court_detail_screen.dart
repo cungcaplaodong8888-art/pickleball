@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/modern_theme.dart';
+import '../../core/utils/ui_utils.dart';
+import '../../core/services/table_availability.dart';
 import '../../data/models/court_model.dart';
 
 import '../../data/models/match_model.dart';
@@ -265,14 +267,35 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
 
   Future<void> _loadMatches() async {
     try {
-      final data = await Supabase.instance.client
-          .from('matches')
-          .select(
-              '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id)')
-          .eq('court_id', widget.court.id)
-          .inFilter('status', ['open', 'full'])
-          .order('match_time', ascending: true)
-          .limit(10);
+      final includePlayers = !TableAvailability.isDisabled('match_players');
+      final select = includePlayers
+          ? '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id)'
+          : '*, profiles!matches_host_id_fkey(display_name), courts(name)';
+
+      dynamic data;
+      try {
+        data = await Supabase.instance.client
+            .from('matches')
+            .select(select)
+            .eq('court_id', widget.court.id)
+            .inFilter('status', ['open', 'full'])
+            .order('match_time', ascending: true)
+            .limit(10);
+      } catch (e) {
+        if (includePlayers &&
+            TableAvailability.markMissingIfNeeded(e, 'match_players')) {
+          data = await Supabase.instance.client
+              .from('matches')
+              .select(
+                  '*, profiles!matches_host_id_fkey(display_name), courts(name)')
+              .eq('court_id', widget.court.id)
+              .inFilter('status', ['open', 'full'])
+              .order('match_time', ascending: true)
+              .limit(10);
+        } else {
+          rethrow;
+        }
+      }
       if (mounted) {
         setState(() {
           _courtMatches =
@@ -307,7 +330,7 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
               foregroundColor: Colors.white,
               flexibleSpace: FlexibleSpaceBar(
                 background: _CourtHeroImage(court: widget.court),
-                title: Text(widget.court.name,
+                title: Text(sanitizeText(widget.court.name),
                     style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -352,10 +375,10 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                   onPressed: () {
                     Clipboard.setData(ClipboardData(
                         text:
-                            '${widget.court.name} — ${widget.court.address}'));
+                            '${sanitizeText(widget.court.name)} — ${sanitizeText(widget.court.address)}'));
                     ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content: Text('📋 Court info copied!'),
+                            content: Text('📋 Đã sao chép thông tin sân!'),
                             duration: Duration(seconds: 2),
                             behavior: SnackBarBehavior.floating));
                   },
@@ -371,20 +394,20 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                     children: [
                       // ── Location card ───────────────────────────────
                       _Card(children: [
-                        _InfoRow(Icons.location_on_outlined, 'Address',
+                        _InfoRow(Icons.location_on_outlined, 'Địa chỉ',
                             widget.court.address.isNotEmpty
-                                ? widget.court.address
+                                ? sanitizeText(widget.court.address)
                                 : 'N/A'),
                         if (widget.court.city != null &&
                             widget.court.city!.isNotEmpty) ...[
                           const Divider(height: 1, indent: 44),
-                          _InfoRow(Icons.location_city_outlined, 'City',
+                          _InfoRow(Icons.location_city_outlined, 'Thành phố',
                               widget.court.city!),
                         ],
                         const Divider(height: 1, indent: 44),
                         _InfoRow(
                             Icons.gps_fixed,
-                            'Coordinates',
+                            'Tọa độ',
                             '${widget.court.latitude.toStringAsFixed(5)}, ${widget.court.longitude.toStringAsFixed(5)}'),
                       ]),
                       const SizedBox(height: 14),
@@ -400,7 +423,7 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                         Expanded(
                           child: _ActionBtn(
                             icon: Icons.directions_outlined,
-                            label: 'Directions',
+                            label: 'Chỉ đường',
                             color: ModernTheme.accentGreen,
                             onTap: () => _openMaps(),
                           ),
@@ -437,20 +460,22 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                                           : () => _showAddServicesSheet(context),
                                     )
                                   // ── "Create Match" (default) ──────
-                                  : _ActionBtn(
-                                      icon: Icons.add_circle_outline,
-                                      label: 'Create Match',
-                                      color: Colors.blue,
-                                      onTap: () =>
-                                          _showCreateMatch(context, auth),
-                                    ),
+                                  : (context.read<AuthProvider>().user?.role == 'player')
+                                    ? const SizedBox.shrink()
+                                    : _ActionBtn(
+                                        icon: Icons.add_circle_outline,
+                                        label: 'Tạo trận đấu',
+                                        color: Colors.blue,
+                                        onTap: () =>
+                                            _showCreateMatch(context, auth),
+                                      ),
                         ),
                       ]),
                       const SizedBox(height: 22),
 
                       // ── Matches at this court ───────────────────────
                       Row(children: [
-                        const Text('Matches Here',
+                        const Text('Các trận tại đây',
                             style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -486,37 +511,44 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                             Icon(Icons.sports_tennis,
                                 size: 42, color: Colors.grey.shade300),
                             const SizedBox(height: 8),
-                            const Text('No open matches at this court.',
+                            const Text('Không có trận nào đang mở tại sân này.',
                                 style: TextStyle(color: Colors.grey)),
                             const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _showCreateMatch(context, auth),
-                              icon: const Icon(Icons.add, size: 16),
-                              label: const Text('Create one now'),
-                            ),
+                            if (context.read<AuthProvider>().user?.role != 'player')
+                               TextButton.icon(
+                                 onPressed: () =>
+                                     _showCreateMatch(context, auth),
+                                 icon: const Icon(Icons.add, size: 16),
+                                 label: const Text('Tạo trận ngay'),
+                               ),
                           ]),
                         )
                       else
                         ..._courtMatches.map((m) => _MatchCard(
-                              match: m,
-                              currentUserId: auth.user?.id,
-                              onJoin: () async {
-                                final userId = auth.user?.id;
-                                if (userId == null) return;
-                                final ok = await context
-                                    .read<MatchProvider>()
-                                    .joinMatch(m.id, userId);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                          content: Text(ok
-                                              ? '🎉 Joined!'
-                                              : 'Already joined or full.')));
-                                  if (ok) _loadMatches();
-                                }
-                              },
-                            )),
+                                match: m,
+                                currentUserId: auth.user?.id,
+                                onJoin: () async {
+                                  final userId = auth.user?.id;
+                                  if (userId == null) return;
+                                  
+                                  final ok = await context
+                                      .read<MatchProvider>()
+                                      .joinMatch(m.id, userId);
+                                      
+                                  if (context.mounted) {
+                                    final provider = context.read<MatchProvider>();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                            content: Text(ok
+                                                ? '🎉 Tham gia thành công!'
+                                                : (provider.error ?? 'Không thể tham gia.'))));
+                                    if (ok) {
+                                      _loadMatches();
+                                      provider.loadMyMatches(userId);
+                                    }
+                                  }
+                                },
+                              )),
                       const SizedBox(height: 32),
                     ]),
               ),
@@ -534,14 +566,14 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } else if (mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Could not open Maps.')));
+          .showSnackBar(const SnackBar(content: Text('Không thể mở Bản đồ.')));
     }
   }
 
   void _showCreateMatch(BuildContext context, AuthProvider auth) {
     if (auth.user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Sign in to create a match.')));
+          const SnackBar(content: Text('Đăng nhập để tạo trận đấu.')));
       return;
     }
     showModalBottomSheet(
@@ -929,7 +961,17 @@ class _CreateMatchHere extends StatefulWidget {
 
 class _CreateMatchHereState extends State<_CreateMatchHere> {
   DateTime _dt = DateTime.now().add(const Duration(hours: 1));
+  final TextEditingController _titleCtrl = TextEditingController(text: 'Kèo mới');
+  String _matchType = 'Giao lưu';
+  String _skillLevel = 'Nghiệp dư';
   bool _loading = false;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -958,7 +1000,45 @@ class _CreateMatchHereState extends State<_CreateMatchHere> {
                   style:
                       const TextStyle(color: Colors.grey, fontSize: 13)),
             ]),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _titleCtrl,
+              decoration: InputDecoration(
+                labelText: 'Tên kèo',
+                prefixIcon: const Icon(Icons.title),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _matchType,
+                  items: ['Giao lưu', 'Luyện tập', 'Đấu giải']
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                  onChanged: (v) => setState(() => _matchType = v ?? 'Giao lưu'),
+                  decoration: InputDecoration(
+                    labelText: 'Thể loại',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _skillLevel,
+                  items: ['Nghiệp dư', 'Trung bình', 'Khá']
+                      .map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(),
+                  onChanged: (v) => setState(() => _skillLevel = v ?? 'Nghiệp dư'),
+                  decoration: InputDecoration(
+                    labelText: 'Trình độ',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+
             InkWell(
               onTap: () async {
                 final d = await showDatePicker(
@@ -1002,7 +1082,13 @@ class _CreateMatchHereState extends State<_CreateMatchHere> {
                           .createMatch(
                               hostId: widget.userId,
                               courtId: widget.court.id,
-                              matchTime: _dt);
+                              matchTime: _dt,
+                              title: _titleCtrl.text,
+                              matchType: _matchType,
+                              skillLevel: _skillLevel,
+                              capacity: 4,
+                          );
+
                       setState(() => _loading = false);
                       if (mounted) {
                         Navigator.pop(context);
@@ -1073,8 +1159,9 @@ class _MatchCard extends StatelessWidget {
           const Spacer(),
           const Icon(Icons.people_outline, size: 14, color: Colors.grey),
           const SizedBox(width: 4),
-          Text('${match.playerCount}/4',
+          Text('${match.playerCount}/${match.capacity}',
               style: const TextStyle(color: Colors.grey, fontSize: 12)),
+
         ]),
         const SizedBox(height: 8),
         Row(children: [
@@ -1121,19 +1208,27 @@ class _MatchCard extends StatelessWidget {
                     fontWeight: FontWeight.bold,
                     fontSize: 13)),
           ])
-        else if (match.isOpen &&
-            currentUserId != null &&
-            currentUserId != match.hostId)
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onJoin,
-              style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(0, 36)),
-              child: const Text('Join Match',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ),
+        else if (currentUserId != null && currentUserId != match.hostId)
+          Builder(builder: (ctx) {
+            final (canJoin, reason) = ctx.watch<MatchProvider>().canJoinMatch(
+              match,
+              playerElo: ctx.watch<AuthProvider>().user?.eloRating,
+              userId: currentUserId,
+            );
+            return SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: canJoin ? onJoin : null,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  backgroundColor: canJoin ? null : Colors.grey.shade300,
+                ),
+                child: Text(canJoin ? 'Join Match' : reason,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            );
+          }),
+
       ]),
     );
   }
@@ -1194,9 +1289,7 @@ class _CourtHeroImage extends StatelessWidget {
     final imageUrl = court.imageUrl;
     if (imageUrl != null && imageUrl.isNotEmpty) {
       return Stack(fit: StackFit.expand, children: [
-        Image.network(imageUrl,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _Fallback()),
+        Container(color: Colors.grey.shade300),
         Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(

@@ -7,14 +7,16 @@ class ModernTheme {
   static const Color brandLight = Color(0xFF4ADE8F);
   static const Color teal       = Color(0xFF06B6D4);
   static const Color electric   = Color(0xFF6366F1); // indigo accent
+  static const Color neonCyan   = Color(0xFF00E5FF); // Cyberpunk Cyan
+  static const Color neonLime   = Color(0xFFCCFF00); // Futuristic Lime
 
   // ── Surfaces ──────────────────────────────────────────────────
-  static const Color bg          = Color(0xFFF0F4F8); // light background
-  static const Color bgDark      = Color(0xFF080E1A); // deep navy
-  static const Color surfaceL1   = Color(0xFFFFFFFF);
-  static const Color surfaceD1   = Color(0xFF0F1928); // card dark
-  static const Color surfaceD2   = Color(0xFF162236); // elevated dark
-  static const Color surfaceD3   = Color(0xFF1C2D46); // modal dark
+  static const Color bg          = Color(0xFF121212); // Forced Dark Background
+  static const Color surfaceL1   = Color(0xFF1E1E1E); // Forced Dark Surface
+  static const Color bgDark      = Color(0xFF121212); // Deep Cinematic Black
+  static const Color surfaceD1   = Color(0xFF1E1E1E); // Elevated Dark Card
+  static const Color surfaceD2   = Color(0xFF252525); // Sci-fi Elevated
+  static const Color surfaceD3   = Color(0xFF2C2C2C); // Modal Dark
   static const Color glassBg     = Color(0x14FFFFFF); // glass tint
 
   // ── Text ──────────────────────────────────────────────────────
@@ -47,6 +49,10 @@ class ModernTheme {
     BoxShadow(color: color.withValues(alpha: intensity * 0.6), blurRadius: 8, spreadRadius: 0),
     BoxShadow(color: color.withValues(alpha: intensity * 0.25), blurRadius: 20, spreadRadius: 4),
   ];
+  static List<BoxShadow> get neonGlow => [
+    BoxShadow(color: neonCyan.withValues(alpha: 0.5), blurRadius: 10, spreadRadius: 1),
+    BoxShadow(color: neonCyan.withValues(alpha: 0.2), blurRadius: 25, spreadRadius: 2),
+  ];
 
   // ── Gradients ─────────────────────────────────────────────────
   static const LinearGradient brandGradient = LinearGradient(
@@ -66,11 +72,12 @@ class ModernTheme {
     begin: Alignment.topLeft, end: Alignment.bottomRight);
 
   // ── Hanoi Retro / Indochina ──────────────────────────────────
-  static const Color ivory       = Color(0xFFF1EBDA); // nền giấy cũ
-  static const Color mossGreen   = Color(0xFF3A6B35); // xanh rêu đậm
-  static const Color bordeaux    = Color(0xFF722F37); // đỏ Bordeaux
-  static const Color goldAccent  = Color(0xFFDAA520); // vàng đồng
-  static const Color ivoryDark   = Color(0xFFE5DCC8); // ivory tối hơn
+  // ── Cinematic Dark Overrides ──────────────────────────────────
+  static const Color ivory       = Color(0xFF121212); // No more yellow
+  static const Color mossGreen   = Color(0xFF00E5FF); // Neon Cyan override
+  static const Color bordeaux    = Color(0xFF1E1E1E); 
+  static const Color goldAccent  = Color(0xFF00E5FF); 
+  static const Color ivoryDark   = Color(0xFF1E1E1E); 
   static const LinearGradient indochinaGradient = LinearGradient(
     colors: [Color(0xFF3A6B35), Color(0xFF2D5429)],
     begin: Alignment.topLeft, end: Alignment.bottomRight);
@@ -137,6 +144,17 @@ class ModernTheme {
       BoxShadow(color: const Color(0x26000000), blurRadius: 20, offset: const Offset(0, 8));
   static BoxShadow get glowGreen =>
       BoxShadow(color: brand.withValues(alpha: 0.35), blurRadius: 20, spreadRadius: 2);
+  static BoxDecoration glassStyle({double opacity = 0.6, double radius = 24.0}) => BoxDecoration(
+    color: Colors.black.withValues(alpha: opacity),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: Colors.white.withValues(alpha: 0.1), width: 1),
+  );
+  static const RadialGradient vignetteGradient = RadialGradient(
+    colors: [Colors.transparent, Colors.black],
+    stops: [0.6, 1.0],
+    center: Alignment.center,
+    radius: 1.2,
+  );
 
   // ── Adaptive helpers ──────────────────────────────────────────
   static Color surface(BuildContext ctx) =>

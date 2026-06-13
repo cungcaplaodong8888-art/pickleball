@@ -1,4 +1,3 @@
-import '../../core/theme/modern_theme.dart';
 import 'package:flutter/material.dart';
 
 /// Animated shimmer skeleton — no external package needed
@@ -185,4 +184,4 @@ class _StaggerItemState extends State<_StaggerItem>
 
 /// Use this to wrap a ListView itemBuilder for staggered entrance
 Widget staggerItem(Widget child, int index) =>
-    _StaggerItem(child: child, index: index);
+    _StaggerItem(index: index, child: child);

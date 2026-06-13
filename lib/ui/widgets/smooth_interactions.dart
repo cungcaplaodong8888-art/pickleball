@@ -185,15 +185,11 @@ class SmoothNavItem extends StatefulWidget {
 class _SmoothNavItemState extends State<SmoothNavItem>
     with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
-  late Animation<double> _scale;
-
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 130));
-    _scale = Tween(begin: 1.0, end: 0.85)
-        .animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
     if (widget.selected) _ctrl.forward();
   }
 

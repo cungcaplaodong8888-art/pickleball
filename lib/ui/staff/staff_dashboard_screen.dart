@@ -29,6 +29,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   bool get _canCheckIn => _permissions.contains('can_check_in');
   bool get _canViewRevenue => _permissions.contains('can_view_revenue');
   bool get _canManageCourts => _permissions.contains('can_manage_courts');
+  bool get _canSellServices => _permissions.contains('can_sell_services');
 
   bool get _canSeeBookingsTab => _canManageBookings || _canCheckIn;
 
@@ -36,11 +37,13 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final inventory = context.read<InventoryProvider>();
       await _loadPermissions();
+      if (!mounted) return;
       final ownerId = _ownerId;
       if (ownerId != null) {
-        await context.read<InventoryProvider>().loadProducts(ownerId);
-        await context.read<InventoryProvider>().loadTransactions(ownerId);
+        await inventory.loadProducts(ownerId);
+        await inventory.loadTransactions(ownerId);
       }
     });
   }
@@ -87,11 +90,13 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   }
 
   Future<void> _refreshData() async {
+    final inventory = context.read<InventoryProvider>();
     await _loadPermissions();
+    if (!mounted) return;
     final ownerId = _ownerId;
     if (ownerId != null) {
-      await context.read<InventoryProvider>().loadProducts(ownerId);
-      await context.read<InventoryProvider>().loadTransactions(ownerId);
+      await inventory.loadProducts(ownerId);
+      await inventory.loadTransactions(ownerId);
     }
   }
 
@@ -104,30 +109,30 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
         _StaffTabItem(
           tab: const Tab(
             icon: Icon(Icons.calendar_today_outlined),
-            text: 'Lich dat san',
+            text: 'Lịch đặt sân',
           ),
           view: OwnerBookingsScreen(
             ownerId: ownerId,
-            title: 'Lich dat san',
+            title: 'Lịch đặt sân',
             subtitle: _canCheckIn
-                ? 'Xem booking va thuc hien check-in tai cum san dang quan ly'
-                : 'Xem booking tai cum san dang quan ly',
+                ? 'Xem booking và thực hiện check-in tại cụm sân đang quản lý'
+                : 'Xem booking tại cụm sân đang quản lý',
             canCheckIn: _canCheckIn,
           ),
         ),
       _StaffTabItem(
         tab: const Tab(
           icon: Icon(Icons.point_of_sale_outlined),
-          text: 'Ban dich vu',
+          text: 'Bán dịch vụ',
         ),
-        view: _StaffSalesTab(ownerId: ownerId ?? ''),
+        view: _StaffSalesTab(ownerId: ownerId ?? '', canSell: _canSellServices),
       ),
     ];
 
     return Scaffold(
       backgroundColor: ModernTheme.ivory,
       appBar: AppBar(
-        title: const Text('Staff Dashboard'),
+        title: const Text('Bảng điều khiển nhân viên'),
         backgroundColor: ModernTheme.ivory,
         foregroundColor: ModernTheme.mossGreen,
         elevation: 0,
@@ -140,7 +145,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
       ),
       body: ownerId == null
           ? const Center(
-              child: Text('Khong tim thay thong tin chu san quan ly.'),
+              child: Text('Không tìm thấy thông tin chủ sân quản lý.'),
             )
           : _loadingPermissions
               ? const Center(child: CircularProgressIndicator())
@@ -151,6 +156,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                       canCheckIn: _canCheckIn,
                       canManageCourts: _canManageCourts,
                       canViewRevenue: _canViewRevenue,
+                      canSellServices: _canSellServices,
                     ),
                     Expanded(
                       child: tabs.isEmpty
@@ -199,12 +205,14 @@ class _PermissionsSummary extends StatelessWidget {
   final bool canCheckIn;
   final bool canManageCourts;
   final bool canViewRevenue;
+  final bool canSellServices;
 
   const _PermissionsSummary({
     required this.canManageBookings,
     required this.canCheckIn,
     required this.canManageCourts,
     required this.canViewRevenue,
+    required this.canSellServices,
   });
 
   @override
@@ -217,7 +225,7 @@ class _PermissionsSummary extends StatelessWidget {
         runSpacing: 8,
         children: [
           _PermissionChip(
-            label: 'Quan ly lich',
+            label: 'Quản lý lịch',
             enabled: canManageBookings,
             icon: Icons.event_available_outlined,
           ),
@@ -227,7 +235,7 @@ class _PermissionsSummary extends StatelessWidget {
             icon: Icons.qr_code_scanner_outlined,
           ),
           _PermissionChip(
-            label: 'Quan ly san',
+            label: 'Quản lý sân',
             enabled: canManageCourts,
             icon: Icons.sports_tennis_outlined,
           ),
@@ -235,6 +243,11 @@ class _PermissionsSummary extends StatelessWidget {
             label: 'Xem doanh thu',
             enabled: canViewRevenue,
             icon: Icons.insights_outlined,
+          ),
+          _PermissionChip(
+            label: 'Bán dịch vụ',
+            enabled: canSellServices,
+            icon: Icons.point_of_sale_outlined,
           ),
         ],
       ),
@@ -296,13 +309,13 @@ class _NoPermissionView extends StatelessWidget {
             Icon(Icons.lock_outline, size: 48, color: Colors.grey),
             SizedBox(height: 12),
             Text(
-              'Tai khoan nay chua duoc cap quyen thao tac.',
+              'Tài khoản này chưa được cấp quyền thao tác.',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               textAlign: TextAlign.center,
             ),
             SizedBox(height: 8),
             Text(
-              'Hay lien he chu san de duoc cap quyen quan ly lich hoac check-in.',
+              'Hãy liên hệ chủ sân để được cấp quyền quản lý lịch hoặc check-in.',
               style: TextStyle(color: Colors.grey),
               textAlign: TextAlign.center,
             ),
@@ -315,8 +328,9 @@ class _NoPermissionView extends StatelessWidget {
 
 class _StaffSalesTab extends StatelessWidget {
   final String ownerId;
+  final bool canSell;
 
-  const _StaffSalesTab({required this.ownerId});
+  const _StaffSalesTab({required this.ownerId, required this.canSell});
 
   Future<void> _sellProduct(
     BuildContext context,
@@ -330,7 +344,7 @@ class _StaffSalesTab extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Ban ${product['name'] ?? 'dich vu'}'),
+        title: Text('Bán ${product['name'] ?? 'dịch vụ'}'),
         content: Form(
           key: formKey,
           child: SizedBox(
@@ -342,13 +356,13 @@ class _StaffSalesTab extends StatelessWidget {
                   controller: qtyCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'So luong',
+                    labelText: 'Số lượng',
                     prefixIcon: Icon(Icons.confirmation_number_outlined),
                   ),
                   validator: (v) {
                     final qty = int.tryParse(v ?? '');
                     if (qty == null || qty <= 0) {
-                      return 'Nhap so luong hop le';
+                      return 'Nhập số lượng hợp lệ';
                     }
                     return null;
                   },
@@ -357,7 +371,7 @@ class _StaffSalesTab extends StatelessWidget {
                 TextFormField(
                   controller: noteCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Ghi chu',
+                    labelText: 'Ghi chú',
                     prefixIcon: Icon(Icons.note_alt_outlined),
                   ),
                 ),
@@ -368,22 +382,23 @@ class _StaffSalesTab extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Huy'),
+            child: const Text('Hủy'),
           ),
           FilledButton(
             onPressed: () async {
               if (!formKey.currentState!.validate()) return;
               final qty = int.parse(qtyCtrl.text);
-              final err = await context.read<InventoryProvider>().exportProduct(
+              final inventory = context.read<InventoryProvider>();
+              final err = await inventory.exportProduct(
                     productId: product['id'] as String,
                     qty: qty,
                     ownerId: ownerId,
-                    reason: 'Ban hang',
+                    reason: 'Bán hàng',
                     userName: auth.user?.displayName,
                     note:
                         noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
                   );
-              if (!context.mounted) return;
+              if (!context.mounted || !ctx.mounted) return;
               if (err != null) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(err)),
@@ -393,12 +408,12 @@ class _StaffSalesTab extends StatelessWidget {
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Da ghi nhan giao dich ban dich vu.'),
+                  content: Text('Đã ghi nhận giao dịch bán dịch vụ.'),
                   behavior: SnackBarBehavior.floating,
                 ),
               );
             },
-            child: const Text('Xac nhan'),
+            child: const Text('Xác nhận'),
           ),
         ],
       ),
@@ -434,7 +449,7 @@ class _StaffSalesTab extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Dich vu dang ban',
+                        'Dịch vụ đang bán',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 16,
@@ -443,7 +458,7 @@ class _StaffSalesTab extends StatelessWidget {
                       const SizedBox(height: 12),
                       if (products.isEmpty)
                         const Text(
-                          'Chua co dich vu nao trong kho.',
+                          'Chưa có dịch vụ nào trong kho.',
                           style: TextStyle(color: Colors.grey),
                         )
                       else
@@ -459,16 +474,16 @@ class _StaffSalesTab extends StatelessWidget {
                               child: const Icon(Icons.shopping_bag_outlined),
                             ),
                             title: Text(
-                              product['name'] as String? ?? 'Dich vu',
+                              product['name'] as String? ?? 'Dịch vụ',
                             ),
                             subtitle: Text(
-                              'Ton: $stock • Gia: ${price.toStringAsFixed(0)}d',
+                              'Tồn: $stock • Giá: ${price.toStringAsFixed(0)}đ',
                             ),
                             trailing: FilledButton(
-                              onPressed: stock <= 0
+                              onPressed: (stock <= 0 || !canSell)
                                   ? null
                                   : () => _sellProduct(context, product),
-                              child: const Text('Ban'),
+                              child: Text(canSell ? 'Bán' : 'Khóa'),
                             ),
                           );
                         }),
@@ -484,7 +499,7 @@ class _StaffSalesTab extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Giao dich gan day',
+                        'Giao dịch gần đây',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 16,
@@ -493,7 +508,7 @@ class _StaffSalesTab extends StatelessWidget {
                       const SizedBox(height: 12),
                       if (sales.isEmpty)
                         const Text(
-                          'Chua co giao dich ban dich vu.',
+                          'Chưa có giao dịch bán dịch vụ.',
                           style: TextStyle(color: Colors.grey),
                         )
                       else
@@ -506,10 +521,10 @@ class _StaffSalesTab extends StatelessWidget {
                             ),
                             title: Text(tx.productName),
                             subtitle: Text(
-                              '${tx.qty} san pham • ${tx.userName ?? 'Staff'}',
+                              '${tx.qty} sản phẩm • ${tx.userName ?? 'Staff'}',
                             ),
                             trailing: Text(
-                              '${tx.price.toStringAsFixed(0)}d',
+                              '${tx.price.toStringAsFixed(0)}đ',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                               ),

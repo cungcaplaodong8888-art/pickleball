@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/modern_theme.dart';
 import '../../data/models/friend_model.dart';
@@ -8,7 +7,7 @@ import '../../logic/friend_provider.dart';
 import '../../logic/messages_provider.dart';
 import '../../logic/user_provider.dart';
 import '../social/chat_screen.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:pickleball_app/l10n/app_localizations.dart';
 
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key});
@@ -122,7 +121,7 @@ class _FriendsScreenState extends State<FriendsScreen>
                     ],
                   ]),
                 ),
-                const Tab(text: 'Find Players'),
+                Tab(text: 'Tìm người chơi'),
               ],
             ),
           ]),
@@ -197,14 +196,14 @@ class _FriendsList extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   searchQuery.isNotEmpty
-                      ? 'No friends match "$searchQuery"'
-                      : 'No friends yet',
+                      ? 'Không tìm thấy bạn nào khớp với "$searchQuery"'
+                      : 'Chưa có bạn bè',
                   style: const TextStyle(fontSize: 16, color: Colors.grey),
                 ),
                 Text(
                   searchQuery.isNotEmpty
-                      ? 'Try a different name'
-                      : 'Search players to connect!',
+                      ? 'Thử tìm tên khác'
+                      : 'Tìm người chơi để kết nối!',
                   style: const TextStyle(color: Colors.grey),
                 ),
               ],
@@ -259,8 +258,9 @@ class _FriendTileState extends State<_FriendTile> {
 
     setState(() => _isSending = true);
     final messenger = ScaffoldMessenger.of(context);
+    final messagesProvider = context.read<MessagesProvider>();
 
-    final result = await context.read<MessagesProvider>().sendMessage(
+    final result = await messagesProvider.sendMessage(
           senderId: widget.myId,
           receiverId: widget.friend.friendId,
           text: text,
@@ -311,35 +311,80 @@ class _FriendTileState extends State<_FriendTile> {
             contentPadding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
             leading: GestureDetector(
               onTap: () => _openChat(context),
-              child: CircleAvatar(
-                backgroundImage: friend.friendPhotoUrl != null
-                    ? NetworkImage(friend.friendPhotoUrl!)
-                    : null,
-                backgroundColor:
-                    ModernTheme.accentGreen.withValues(alpha: 0.15),
-                child: friend.friendPhotoUrl == null
-                    ? Text(
-                        friend.friendName.isNotEmpty
-                            ? friend.friendName[0].toUpperCase()
-                            : '?',
-                        style: const TextStyle(
-                          color: ModernTheme.accentGreen,
-                          fontWeight: FontWeight.bold,
+              child: Stack(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundImage: friend.friendPhotoUrl != null
+                        ? NetworkImage(friend.friendPhotoUrl!)
+                        : null,
+                    backgroundColor:
+                        ModernTheme.accentGreen.withValues(alpha: 0.15),
+                    child: friend.friendPhotoUrl == null
+                        ? Text(
+                            friend.friendName.isNotEmpty
+                                ? friend.friendName[0].toUpperCase()
+                                : '?',
+                            style: const TextStyle(
+                              color: ModernTheme.accentGreen,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 18,
+                            ),
+                          )
+                        : null,
+                  ),
+                  if (friend.isOnline)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: Colors.green,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
                         ),
-                      )
-                    : null,
+                      ),
+                    ),
+                ],
               ),
             ),
             title: GestureDetector(
               onTap: () => _openChat(context),
               child: Text(
                 friend.friendName,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
             ),
-            subtitle: Text(
-              '${friend.eloRating} ELO · ${friend.wins} wins',
-              style: const TextStyle(fontSize: 12),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 2),
+                Text(
+                  '${friend.eloRating} ELO · ${friend.wins} wins',
+                  style: const TextStyle(fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (friend.skillLevel != null && friend.skillLevel!.isNotEmpty)
+                  Text(
+                    friend.skillLevel!,
+                    style: const TextStyle(fontSize: 12, color: ModernTheme.accentGreen),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                if (friend.phone != null && friend.phone!.isNotEmpty)
+                  Text(
+                    friend.phone!,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                Text(
+                  'ID: ${friend.friendId.length >= 8 ? friend.friendId.substring(0, 8) : friend.friendId}...',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -380,7 +425,7 @@ class _FriendTileState extends State<_FriendTile> {
                           Icon(Icons.person_remove,
                               size: 16, color: Colors.red),
                           SizedBox(width: 8),
-                          Text('Unfriend',
+                          Text('Hủy kết bạn',
                               style: TextStyle(color: Colors.red)),
                         ],
                       ),
@@ -492,7 +537,7 @@ class _RequestsTab extends StatelessWidget {
           children: [
             Icon(Icons.person_add_outlined, size: 64, color: Colors.grey),
             SizedBox(height: 12),
-            Text('No pending requests.', style: TextStyle(color: Colors.grey)),
+            Text('Không có yêu cầu nào đang chờ.', style: TextStyle(color: Colors.grey)),
           ],
         ),
       );
@@ -504,33 +549,45 @@ class _RequestsTab extends StatelessWidget {
         if (incoming.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.only(bottom: 8, left: 4),
-            child: Text(
-              'Incoming Requests',
-              style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: ModernTheme.textPremiumDark),
-            ),
+            child: Text('Yêu cầu đã nhận',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: ModernTheme.textPremiumDark)),
           ),
-          ...incoming.map((req) => _RequestCard(
+          ...incoming.map((req) {
+            try {
+              return _RequestCard(
+                key: ValueKey('in_${req.id}'),
                 request: req,
                 isIncoming: true,
-                onAccept: () => friendProvider.acceptRequest(myId, req.senderId),
+                onAccept: () => friendProvider.acceptRequest(req.id),
                 onDecline: () => friendProvider.declineRequest(req.id),
-              )),
+              );
+            } catch (e) {
+              return const SizedBox.shrink();
+            }
+          }),
           const SizedBox(height: 16),
         ],
         if (outgoing.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.only(bottom: 8, left: 4),
-            child: Text(
-              'Sent Requests',
-              style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: ModernTheme.textPremiumDark),
-            ),
+            child: Text('Yêu cầu đã gửi',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: ModernTheme.textPremiumDark)),
           ),
-          ...outgoing
-              .map((req) => _RequestCard(request: req, isIncoming: false)),
+          ...outgoing.map((req) {
+            try {
+              return _RequestCard(
+                key: ValueKey('out_${req.id}'),
+                request: req,
+                isIncoming: false,
+              );
+            } catch (e) {
+              return const SizedBox.shrink();
+            }
+          }),
         ],
       ],
     );
@@ -544,6 +601,7 @@ class _RequestCard extends StatelessWidget {
   final VoidCallback? onDecline;
 
   const _RequestCard({
+    super.key,
     required this.request,
     required this.isIncoming,
     this.onAccept,
@@ -552,60 +610,69 @@ class _RequestCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final name = (request.senderName?.trim().isNotEmpty == true)
+        ? request.senderName!.trim()
+        : 'User';
+    final initial = name.isNotEmpty ? name[0].toUpperCase() : 'U';
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             CircleAvatar(
+              radius: 22,
               backgroundImage: request.senderPhotoUrl != null
                   ? NetworkImage(request.senderPhotoUrl!)
                   : null,
               backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
               child: request.senderPhotoUrl == null
-                  ? Text(
-                      (request.senderName ?? 'U')[0].toUpperCase(),
+                  ? Text(initial,
                       style: const TextStyle(
-                        color: ModernTheme.accentGreen,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    )
+                          color: ModernTheme.accentGreen,
+                          fontWeight: FontWeight.bold))
                   : null,
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    request.senderName ?? 'User',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
+                  Text(name,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1),
+                  const SizedBox(height: 2),
                   Text(
                     isIncoming
-                        ? 'Wants to be your friend'
-                        : 'Request sent · ${request.status}',
+                        ? 'Muốn kết bạn với bạn'
+                        : 'Đã gửi yêu cầu · ${request.status}',
                     style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
                 ],
               ),
             ),
-            if (isIncoming) ...[
+            const SizedBox(width: 4),
+            if (isIncoming && onAccept != null && onDecline != null) ...[
               _FriendActionBtn(
-                label: 'Accept',
+                label: 'Chấp nhận',
                 icon: Icons.check_rounded,
                 color: ModernTheme.brand,
                 onTap: onAccept!,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               _FriendActionBtn(
-                label: 'Decline',
+                label: 'Từ chối',
                 icon: Icons.close_rounded,
                 color: ModernTheme.error,
                 onTap: onDecline!,
               ),
-            ] else
+            ] else if (!isIncoming)
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -616,10 +683,9 @@ class _RequestCard extends StatelessWidget {
                 child: Text(
                   request.status,
                   style: const TextStyle(
-                    color: Colors.orange,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
+                      color: Colors.orange,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold),
                 ),
               ),
           ],
@@ -630,7 +696,7 @@ class _RequestCard extends StatelessWidget {
 }
 
 class _FindPlayersTab extends StatefulWidget {
-  const _FindPlayersTab({super.key});
+  const _FindPlayersTab();
 
   @override
   State<_FindPlayersTab> createState() => _FindPlayersTabState();
@@ -651,34 +717,9 @@ class _FindPlayersTabState extends State<_FindPlayersTab> {
       return p.displayName.toLowerCase().contains(query);
     }).toList();
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            controller: _controller,
-            decoration: InputDecoration(
-              hintText: 'Search players…',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: query.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _controller.clear();
-                      },
-                    )
-                  : null,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: filtered.length,
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      itemCount: filtered.length,
             itemBuilder: (context, i) {
               final player = filtered[i];
               final isFriend = friendProvider.isFriend(player.id);
@@ -714,7 +755,7 @@ class _FindPlayersTabState extends State<_FindPlayersTab> {
                           color: ModernTheme.accentGreen, size: 20)
                       : hasPending
                           ? const Text(
-                              'Sent',
+                              'Đã gửi',
                               style: TextStyle(
                                   color: Colors.orange,
                                   fontSize: 12,
@@ -729,16 +770,13 @@ class _FindPlayersTabState extends State<_FindPlayersTab> {
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 14),
                               ),
-                              child: const Text('Add',
+                              child: const Text('Thêm',
                                   style: TextStyle(fontSize: 12)),
                             ),
                 ),
               );
             },
-          ),
-        ),
-      ],
-    );
+          );
   }
 }
 
@@ -757,19 +795,19 @@ class _FriendActionBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: ElevatedButton(
-        onPressed: onTap,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: color.withValues(alpha: 0.12),
-          foregroundColor: color,
-          side: BorderSide(color: color.withValues(alpha: 0.3)),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+    return ElevatedButton(
+      onPressed: onTap,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: color.withValues(alpha: 0.12),
+        foregroundColor: color,
+        side: BorderSide(color: color.withValues(alpha: 0.3)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
         ),
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+      ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -785,7 +823,6 @@ class _FriendActionBtn extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

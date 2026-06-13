@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/modern_theme.dart';
+import '../../data/models/user_model.dart';
 import '../../logic/auth_provider.dart';
 import '../../logic/inventory_provider.dart';
 import '../../logic/common/provider_listener_mixin.dart';
@@ -34,22 +36,48 @@ class _InventoryScreenState extends State<InventoryScreen>
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedCat = 'Tất cả';
   String _searchQuery = '';
+  Set<String> _staffPermissions = <String>{};
 
   @override
   void initState() {
     super.initState();
     _tab = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final uid = context.read<AuthProvider>().user?.id;
-      if (uid != null) {
-        context.read<InventoryProvider>().loadProducts(uid);
-        context.read<InventoryProvider>().loadTransactions(uid);
+      final authData = context.read<AuthProvider>().user;
+      final uid = authData?.id;
+      final ownerId = authData?.managedById ?? uid;
+
+      if (ownerId != null) {
+        context.read<InventoryProvider>().loadProducts(ownerId);
+        context.read<InventoryProvider>().loadTransactions(ownerId);
+      }
+      if (authData?.role == 'staff') {
+        _loadStaffPermissions();
       }
       setupProviderListener(context.read<InventoryProvider>());
     });
     _searchCtrl.addListener(() {
       setState(() => _searchQuery = _searchCtrl.text.toLowerCase().trim());
     });
+  }
+
+  Future<void> _loadStaffPermissions() async {
+    final staffId = context.read<AuthProvider>().user?.id;
+    if (staffId == null) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('staff_permissions')
+          .select('permission_type, is_granted')
+          .eq('staff_id', staffId);
+      final granted = <String>{};
+      for (final row in rows) {
+        if (row['is_granted'] == true) {
+          granted.add(row['permission_type'] as String);
+        }
+      }
+      if (mounted) setState(() => _staffPermissions = granted);
+    } catch (_) {
+    }
   }
 
   @override
@@ -72,6 +100,10 @@ class _InventoryScreenState extends State<InventoryScreen>
   @override
   Widget build(BuildContext context) {
     final prov = context.watch<InventoryProvider>();
+    final authData = context.watch<AuthProvider>().user;
+    final isStaff = authData?.role == 'staff';
+    final canSellServices = isStaff ? _staffPermissions.contains('can_sell_services') : true;
+
     final products = prov.products;
     final filtered = _filtered(products);
 
@@ -92,12 +124,13 @@ class _InventoryScreenState extends State<InventoryScreen>
         foregroundColor: ModernTheme.mossGreen,
         elevation: 0,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            color: ModernTheme.goldAccent,
-            tooltip: 'Thêm sản phẩm',
-            onPressed: () => _showAddProduct(context),
-          ),
+          if (canSellServices)
+            IconButton(
+              icon: const Icon(Icons.add_circle_outline),
+              color: ModernTheme.goldAccent,
+              tooltip: 'Thêm sản phẩm',
+              onPressed: () => _showAddProduct(context),
+            ),
         ],
         bottom: TabBar(
           controller: _tab,
@@ -172,8 +205,9 @@ class _InventoryScreenState extends State<InventoryScreen>
                                 products: filtered,
                                 isWriting: prov.isWriting,
                                 isLowStock: prov.isLowStock,
-                                onEdit: _editProduct,
-                                onStock: _showStockDialog,
+                                onEdit: canSellServices ? _editProduct : (ctx, p) {},
+                                onStock: canSellServices ? _showStockDialog : (ctx, p, isIn) {},
+                                canEdit: canSellServices,
                               ),
                       ),
                     ]),
@@ -295,8 +329,9 @@ class _InventoryScreenState extends State<InventoryScreen>
                   if (nameCtrl.text.trim().isEmpty) return;
                   setS(() => saving = true);
                   final uid = context.read<AuthProvider>().user?.id;
+                  final inventory = context.read<InventoryProvider>();
                   if (uid != null) {
-                    final success = await context.read<InventoryProvider>().addProduct(
+                    final success = await inventory.addProduct(
                       ownerId: uid,
                       name: nameCtrl.text.trim(),
                       category: category,
@@ -371,8 +406,9 @@ class _InventoryScreenState extends State<InventoryScreen>
             TextButton(
               style: TextButton.styleFrom(foregroundColor: Colors.red),
               onPressed: () async {
-                final success = await context
-                    .read<InventoryProvider>().deleteProduct(product['id'] as String);
+                final inventory = context.read<InventoryProvider>();
+                final success =
+                    await inventory.deleteProduct(product['id'] as String);
                 if (success && ctx.mounted) Navigator.pop(ctx);
               },
               child: const Text('Xoá'),
@@ -381,7 +417,8 @@ class _InventoryScreenState extends State<InventoryScreen>
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: ModernTheme.mossGreen),
               onPressed: () async {
-                final success = await context.read<InventoryProvider>().editProduct(
+                final inventory = context.read<InventoryProvider>();
+                final success = await inventory.editProduct(
                   productId: product['id'] as String,
                   name: nameCtrl.text.trim(),
                   price: double.tryParse(priceCtrl.text) ?? (product['price'] as num? ?? 0).toDouble(),
@@ -493,20 +530,21 @@ class _InventoryScreenState extends State<InventoryScreen>
               style: FilledButton.styleFrom(
                   backgroundColor: isIn ? ModernTheme.mossGreen : Colors.orange),
               onPressed: () async {
+                final inventory = context.read<InventoryProvider>();
                 final qty = int.tryParse(qtyCtrl.text) ?? 0;
                 if (qty <= 0) return;
                 Navigator.pop(ctx);
 
                 String? err;
                 if (isIn) {
-                  err = await context.read<InventoryProvider>().importProduct(
+                  err = await inventory.importProduct(
                     productId: product['id'] as String, qty: qty,
                     ownerId: product['owner_id'] as String? ?? uid,
                     reason: selectedReason, userName: userName,
                     note: noteCtrl.text.isEmpty ? null : noteCtrl.text,
                   );
                 } else {
-                  err = await context.read<InventoryProvider>().exportProduct(
+                  err = await inventory.exportProduct(
                     productId: product['id'] as String, qty: qty,
                     ownerId: product['owner_id'] as String? ?? uid,
                     reason: selectedReason, userName: userName,
@@ -606,9 +644,10 @@ class _ProductList extends StatelessWidget {
   final bool Function(Map<String, dynamic>) isLowStock;
   final void Function(BuildContext, Map<String, dynamic>) onEdit;
   final void Function(BuildContext, Map<String, dynamic>, bool) onStock;
+  final bool canEdit;
 
   const _ProductList({required this.products, required this.isWriting,
-      required this.isLowStock, required this.onEdit, required this.onStock});
+      required this.isLowStock, required this.onEdit, required this.onStock, this.canEdit = true});
 
   @override
   Widget build(BuildContext context) {
@@ -668,10 +707,11 @@ class _ProductList extends StatelessWidget {
                     ]),
                   ),
                 const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () => onEdit(ctx, p),
-                  child: const Icon(Icons.edit_outlined, size: 18, color: Colors.grey),
-                ),
+                if (canEdit)
+                  GestureDetector(
+                    onTap: () => onEdit(ctx, p),
+                    child: const Icon(Icons.edit_outlined, size: 18, color: Colors.grey),
+                  ),
               ]),
               const SizedBox(height: 8),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -700,32 +740,34 @@ class _ProductList extends StatelessWidget {
                         fontSize: 11,
                         color: low ? Colors.red.shade400 : Colors.grey.shade400)),
               ]),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(child: OutlinedButton.icon(
-                  onPressed: isWriting ? null : () => onStock(ctx, p, true),
-                  icon: const Icon(Icons.add, size: 14),
-                  label: const Text('Nhập', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: ModernTheme.mossGreen,
-                    side: const BorderSide(color: ModernTheme.mossGreen),
-                    minimumSize: const Size(0, 34),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                )),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton.icon(
-                  onPressed: isWriting ? null : () => onStock(ctx, p, false),
-                  icon: const Icon(Icons.remove, size: 14),
-                  label: const Text('Xuất', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.orange,
-                    side: const BorderSide(color: Colors.orange),
-                    minimumSize: const Size(0, 34),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                )),
-              ]),
+              if (canEdit) ...[
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: isWriting ? null : () => onStock(ctx, p, true),
+                    icon: const Icon(Icons.add, size: 14),
+                    label: const Text('Nhập', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ModernTheme.mossGreen,
+                      side: const BorderSide(color: ModernTheme.mossGreen),
+                      minimumSize: const Size(0, 34),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  )),
+                  const SizedBox(width: 8),
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: isWriting ? null : () => onStock(ctx, p, false),
+                    icon: const Icon(Icons.remove, size: 14),
+                    label: const Text('Xuất', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.orange,
+                      side: const BorderSide(color: Colors.orange),
+                      minimumSize: const Size(0, 34),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  )),
+                ]),
+              ],
             ]),
           ),
         );

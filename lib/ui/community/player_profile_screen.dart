@@ -1,10 +1,11 @@
-﻿
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/modern_theme.dart';
+import '../../core/services/table_availability.dart';
 import '../../data/models/court_model.dart';
 import '../../data/models/user_model.dart';
 import '../../logic/auth_provider.dart';
@@ -82,7 +83,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
 
       _player = AppUser.fromJson({...profileData, 'email': ''});
 
-      if (_player!.role == UserRole.owner) {
+      if (_player!.role == 'owner') {
         await _loadOwnerCourts(supabase);
       } else {
         await _loadRecentMatches(supabase);
@@ -97,12 +98,24 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
   }
 
   Future<void> _loadRecentMatches(SupabaseClient supabase) async {
-    final joinedRows = await supabase
-        .from('match_players')
-        .select('match_id, joined_at')
-        .eq('user_id', widget.playerId)
-        .order('joined_at', ascending: false)
-        .limit(10);
+    if (TableAvailability.isDisabled('match_players')) {
+      _recentMatches = [];
+      return;
+    }
+
+    dynamic joinedRows = const [];
+    try {
+      joinedRows = await supabase
+          .from('match_players')
+          .select('match_id, joined_at')
+          .eq('user_id', widget.playerId)
+          .order('joined_at', ascending: false)
+          .limit(10);
+    } catch (e) {
+      TableAvailability.markMissingIfNeeded(e, 'match_players');
+      _recentMatches = [];
+      return;
+    }
 
     final ids = (joinedRows as List)
         .map((row) => row['match_id'] as String)
@@ -228,12 +241,12 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Unfriend'),
-        content: Text('Remove ${_player!.displayName} from your friends?'),
+        title: const Text('Hủy kết bạn'),
+        content: Text('Xóa ${_player!.displayName} khỏi danh sách bạn bè?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            child: const Text('Hủy'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -242,7 +255,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
               context.read<FriendProvider>().unfriend(myId, widget.playerId);
             },
             child: const Text(
-              'Unfriend',
+              'Hủy kết bạn',
               style: TextStyle(color: Colors.white),
             ),
           ),
@@ -303,8 +316,8 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
 
     if (_player == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Player')),
-        body: const Center(child: Text('Player not found')),
+        appBar: AppBar(title: const Text('Người chơi')),
+        body: const Center(child: Text('Không tìm thấy người chơi')),
       );
     }
 
@@ -314,7 +327,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
     final isFriend = friendProvider.isFriend(widget.playerId);
     final hasPending = friendProvider.hasPendingRequest(widget.playerId);
     final isMe = myId == widget.playerId;
-    final isOwner = player.role == UserRole.owner;
+    final isOwner = player.role == 'owner';
 
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
@@ -355,7 +368,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(ok ? 'Friend request sent!' : 'Request already sent.'),
+                        content: Text(ok ? 'Đã gửi yêu cầu kết bạn!' : 'Yêu cầu đã được gửi trước đó.'),
                       ),
                     );
                   }
@@ -383,26 +396,27 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
                   final confirm = await showDialog<bool>(
                     context: context,
                     builder: (ctx) => AlertDialog(
-                      title: const Text('Block User'),
+                      title: const Text('Chặn người dùng'),
                       content: Text(
-                        'Block ${player.displayName}? They will not be able to send you messages or friend requests.',
+                        'Chặn ${player.displayName}? Họ sẽ không thể gửi tin nhắn hoặc yêu cầu kết bạn cho bạn.',
                       ),
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(ctx, false),
-                          child: const Text('Cancel'),
+                          child: const Text('Hủy'),
                         ),
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
                           onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text('Block', style: TextStyle(color: Colors.white)),
+                          child: const Text('Chặn', style: TextStyle(color: Colors.white)),
                         ),
                       ],
                     ),
                   );
 
                   if (confirm == true && context.mounted) {
-                    await context.read<FriendProvider>().blockUser(myId, widget.playerId);
+                    final friendProvider = context.read<FriendProvider>();
+                    await friendProvider.blockUser(myId, widget.playerId);
                     if (context.mounted) {
                       Navigator.pop(context);
                     }
@@ -466,7 +480,7 @@ class _ProfileHeader extends StatelessWidget {
             backgroundColor: rankStyle.color.withValues(alpha: 0.2),
             child: player.photoUrl == null
                 ? Text(
-                    player.displayName[0].toUpperCase(),
+                    (player.displayName.isNotEmpty ? player.displayName[0].toUpperCase() : "?"),
                     style: const TextStyle(
                       fontSize: 36,
                       color: ModernTheme.accentGreen,
@@ -488,7 +502,7 @@ class _ProfileHeader extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (player.role == UserRole.owner) ...[
+              if (player.role == 'owner') ...[
                 _Chip('Chủ sân', Colors.orange),
               ] else ...[
                 _Chip('${player.eloRating} ELO', ModernTheme.accentGreen),
@@ -497,14 +511,14 @@ class _ProfileHeader extends StatelessWidget {
               ],
               if (isMe) ...[
                 const SizedBox(width: 8),
-                _Chip('You', Colors.blue),
+                _Chip('Bạn', Colors.blue),
               ],
             ],
           ),
           if (player.createdAt != null) ...[
             const SizedBox(height: 6),
             Text(
-              'Member since ${DateFormat('MMM yyyy').format(player.createdAt!)}',
+              'Tham gia từ ${DateFormat('MM/yyyy').format(player.createdAt!)}',
               style: const TextStyle(color: Colors.white38, fontSize: 11),
             ),
           ],
@@ -577,7 +591,7 @@ class _ActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isOwner = player.role == UserRole.owner;
+    final isOwner = player.role == 'owner';
 
     return Container(
       color: Colors.white,
@@ -588,7 +602,7 @@ class _ActionBar extends StatelessWidget {
             child: OutlinedButton.icon(
               onPressed: onMessage,
               icon: const Icon(Icons.chat_bubble_outline, size: 15),
-              label: const Text('Message'),
+              label: const Text('Nhắn tin'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.blue,
                 side: const BorderSide(color: Colors.blue),
@@ -609,7 +623,7 @@ class _ActionBar extends StatelessWidget {
               label: Text(
                 isOwner
                     ? 'Xem danh sách sân'
-                    : (isFriend ? 'Friends' : hasPending ? 'Pending' : 'Add Friend'),
+                    : (isFriend ? 'Bạn bè' : hasPending ? 'Đang chờ' : 'Thêm bạn bè'),
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: isOwner
@@ -660,7 +674,7 @@ class _ActionBar extends StatelessWidget {
                   children: [
                     Icon(Icons.block, size: 16, color: Colors.red),
                     SizedBox(width: 8),
-                    Text('Block User', style: TextStyle(color: Colors.red)),
+                    Text('Chặn người dùng', style: TextStyle(color: Colors.red)),
                   ],
                 ),
               ),
@@ -685,11 +699,11 @@ class _StatsRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: Row(
         children: [
-          _StatCard('${player.matchesPlayed}', 'Matches', Icons.sports_tennis_rounded, Colors.blue),
+          _StatCard('${player.matchesPlayed}', 'Trận đấu', Icons.sports_tennis_rounded, Colors.blue),
           const SizedBox(width: 8),
-          _StatCard('${player.wins}', 'Wins', Icons.emoji_events_rounded, Colors.amber),
+          _StatCard('${player.wins}', 'Thắng', Icons.emoji_events_rounded, Colors.amber),
           const SizedBox(width: 8),
-          _StatCard('${(player.winRate * 100).toStringAsFixed(0)}%', 'Win Rate', Icons.trending_up_rounded, ModernTheme.brand),
+          _StatCard('${(player.winRate * 100).toStringAsFixed(0)}%', 'Tỉ lệ thắng', Icons.trending_up_rounded, ModernTheme.brand),
           const SizedBox(width: 8),
           _StatCard('${player.eloRating}', 'ELO', Icons.bar_chart_rounded, rankStyle.color),
         ],
@@ -763,8 +777,8 @@ class _TabDelegate extends SliverPersistentHeaderDelegate {
                 Tab(text: 'Thông tin'),
               ]
             : const [
-                Tab(text: 'Recent Matches'),
-                Tab(text: 'About'),
+                Tab(text: 'Trận đấu gần đây'),
+                Tab(text: 'Thông tin'),
               ],
       ),
     );
@@ -789,7 +803,7 @@ class _MatchesTab extends StatelessWidget {
           children: [
             Icon(Icons.sports_tennis, size: 56, color: Colors.grey),
             SizedBox(height: 12),
-            Text('No matches yet.', style: TextStyle(color: Colors.grey)),
+            Text('Chưa có trận đấu nào.', style: TextStyle(color: Colors.grey)),
           ],
         ),
       );
@@ -812,7 +826,7 @@ class _MatchesTab extends StatelessWidget {
         final String statusLabel;
         if (status == 'completed') {
           statusColor = isWinner ? ModernTheme.accentGreen : Colors.red;
-          statusLabel = isWinner ? 'WIN' : 'LOSS';
+          statusLabel = isWinner ? 'THẮNG' : 'THUA';
         } else {
           statusColor = status == 'open' ? Colors.blue : Colors.orange;
           statusLabel = status.toUpperCase();
@@ -836,14 +850,14 @@ class _MatchesTab extends StatelessWidget {
                 size: 20,
               ),
             ),
-            title: Text(court?['name'] as String? ?? 'Match', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            title: Text(court?['name'] as String? ?? 'Trận đấu', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (matchTime != null)
                   Text(formatter.format(DateTime.parse(matchTime)), style: const TextStyle(fontSize: 11)),
                 if (result != null)
-                  Text('Score: ${result['team_a_score']} - ${result['team_b_score']}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  Text('Tỷ số: ${result['team_a_score']} - ${result['team_b_score']}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
               ],
             ),
             trailing: Container(
@@ -973,7 +987,7 @@ class _AboutTab extends StatelessWidget {
       children: [
         _InfoCard(
           children: [
-            if (player.role == UserRole.owner) ...[
+            if (player.role == 'owner') ...[
               _InfoRow(Icons.storefront_outlined, 'Vai trò', 'Chủ sân'),
               if (player.phoneNumber != null && player.phoneNumber!.isNotEmpty) ...[
                 const Divider(height: 1, indent: 44),
@@ -996,15 +1010,15 @@ class _AboutTab extends StatelessWidget {
               const Divider(height: 1, indent: 44),
               _InfoRow(Icons.trending_up, 'ELO Rating', '${player.eloRating}'),
               const Divider(height: 1, indent: 44),
-              _InfoRow(Icons.sports_tennis, 'Matches Played', '${player.matchesPlayed}'),
+              _InfoRow(Icons.sports_tennis, 'Số trận đã đấu', '${player.matchesPlayed}'),
               const Divider(height: 1, indent: 44),
-              _InfoRow(Icons.emoji_events_outlined, 'Total Wins', '${player.wins}'),
+              _InfoRow(Icons.emoji_events_outlined, 'Tổng trận thắng', '${player.wins}'),
               const Divider(height: 1, indent: 44),
               _InfoRow(Icons.percent, 'Win Rate', '${(player.winRate * 100).toStringAsFixed(1)}%'),
             ],
             if (player.createdAt != null) ...[
               const Divider(height: 1, indent: 44),
-              _InfoRow(Icons.calendar_today_outlined, 'Member Since', DateFormat('MMMM yyyy').format(player.createdAt!)),
+              _InfoRow(Icons.calendar_today_outlined, 'Thành viên từ', DateFormat('MMMM yyyy').format(player.createdAt!)),
             ],
           ],
         ),

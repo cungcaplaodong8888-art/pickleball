@@ -36,14 +36,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
 
   Future<void> _send() async {
     if (!_formKey.currentState!.validate()) return;
+    final auth = context.read<AuthProvider>();
     setState(() => _loading = true);
     try {
-      await context.read<AuthProvider>().resetPassword(_ctrl.text.trim().toLowerCase());
+      await auth.resetPassword(_ctrl.text.trim().toLowerCase());
       if (mounted) setState(() { _sent = true; _loading = false; });
     } catch (e) {
       if (mounted) setState(() => _loading = false);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      }
     }
   }
 

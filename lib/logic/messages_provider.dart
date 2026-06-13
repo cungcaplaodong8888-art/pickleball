@@ -132,7 +132,7 @@ class MessagesProvider extends ChangeNotifier {
     _isSending = true;
     notifyListeners();
     debugPrint(
-        '[Messages] Sending from $senderId to $receiverId | text: ${text.length > 50 ? text.substring(0, 50) + '...' : text}');
+        '[Messages] Sending from $senderId to $receiverId | text: ${text.length > 50 ? '${text.substring(0, 50)}...' : text}');
 
     if (text.trim().isEmpty) {
       _isSending = false;

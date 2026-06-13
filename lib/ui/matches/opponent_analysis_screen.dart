@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'dart:math' as math;
 import '../../core/theme/modern_theme.dart';
 import '../../core/rank_system.dart';
+import '../../core/services/table_availability.dart';
 
 /// Data model for a player's analysis info
 class _PlayerInfo {
@@ -88,7 +89,7 @@ class _OpponentAnalysisScreenState extends State<OpponentAnalysisScreen>
         setState(() {
           _playerA = _PlayerInfo(
             id: widget.playerAId,
-            name: (rawA?['display_name'] as String?) ?? 'Player A',
+            name: (rawA?['display_name'] as String?) ?? 'Người chơi A',
             avatar: rawA?['avatar_url'] as String?,
             elo: (rawA?['elo_rating'] as int?) ?? 1000,
             recentForm: formA.form,
@@ -96,7 +97,7 @@ class _OpponentAnalysisScreenState extends State<OpponentAnalysisScreen>
           );
           _playerB = _PlayerInfo(
             id: widget.playerBId,
-            name: (rawB?['display_name'] as String?) ?? 'Player B',
+            name: (rawB?['display_name'] as String?) ?? 'Người chơi B',
             avatar: rawB?['avatar_url'] as String?,
             elo: (rawB?['elo_rating'] as int?) ?? 1000,
             recentForm: formB.form,
@@ -115,6 +116,9 @@ class _OpponentAnalysisScreenState extends State<OpponentAnalysisScreen>
   }
 
   Future<_FormResult> _getRecentForm(String userId) async {
+    if (TableAvailability.isDisabled('match_players')) {
+      return const _FormResult(form: [], streak: 0);
+    }
     try {
       final played = await _supabase
           .from('match_players')
@@ -143,12 +147,16 @@ class _OpponentAnalysisScreenState extends State<OpponentAnalysisScreen>
       }
 
       return _FormResult(form: form, streak: streak);
-    } catch (_) {
+    } catch (e) {
+      TableAvailability.markMissingIfNeeded(e, 'match_players');
       return const _FormResult(form: [], streak: 0);
     }
   }
 
   Future<_H2HResult> _getH2H(String uidA, String uidB) async {
+    if (TableAvailability.isDisabled('match_players')) {
+      return const _H2HResult(winsA: 0, winsB: 0);
+    }
     try {
       // Find matches both players participated in
       final matchesA = await _supabase
@@ -179,7 +187,8 @@ class _OpponentAnalysisScreenState extends State<OpponentAnalysisScreen>
         if (w == uidB) winsB++;
       }
       return _H2HResult(winsA: winsA, winsB: winsB);
-    } catch (_) {
+    } catch (e) {
+      TableAvailability.markMissingIfNeeded(e, 'match_players');
       return const _H2HResult(winsA: 0, winsB: 0);
     }
   }
@@ -509,7 +518,7 @@ class _PlayerColumn extends StatelessWidget {
                 : null,
             backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.2),
             child: player.avatar == null
-                ? Text(player.name[0].toUpperCase(),
+                ? Text(player.name.isNotEmpty ? player.name[0].toUpperCase() : "?",
                     style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -577,7 +586,7 @@ class _FormDots extends StatelessWidget {
               shape: BoxShape.circle,
             ),
             child: Center(
-              child: Text(won ? 'W' : 'L',
+              child: Text(won ? 'T' : 'B',
                   style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -588,7 +597,7 @@ class _FormDots extends StatelessWidget {
         if (player.winStreak >= 3)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('🔥 On Fire!',
+            child: Text('🔥 Đang thăng hoa!',
                 style: const TextStyle(
                     color: Colors.orange,
                     fontWeight: FontWeight.bold,

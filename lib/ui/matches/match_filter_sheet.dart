@@ -7,24 +7,35 @@ import '../../logic/court_provider.dart';
 class MatchFilter {
   final String status;     // 'all', 'open', 'full', 'completed'
   final String? courtId;
+  final String? skillLevel; // 'all', 'Nghiệp dư', 'Trung bình', 'Khá', 'Chuyên nghiệp'
+  final String? matchType;  // 'all', 'Giao lưu', 'Luyện tập', 'Đấu giải', 'Competitive'
   final DateTime? dateFrom;
   final DateTime? dateTo;
 
   const MatchFilter({
     this.status = 'all',
     this.courtId,
+    this.skillLevel = 'all',
+    this.matchType = 'all',
     this.dateFrom,
     this.dateTo,
   });
 
-  bool get isActive => status != 'all' || courtId != null || dateFrom != null;
+  bool get isActive => 
+      status != 'all' || 
+      courtId != null || 
+      (skillLevel != null && skillLevel != 'all') || 
+      (matchType != null && matchType != 'all') || 
+      dateFrom != null;
 
   MatchFilter copyWith({
-    String? status, String? courtId,
+    String? status, String? courtId, String? skillLevel, String? matchType,
     DateTime? dateFrom, DateTime? dateTo, bool clearCourtId = false,
   }) => MatchFilter(
         status: status ?? this.status,
         courtId: clearCourtId ? null : (courtId ?? this.courtId),
+        skillLevel: skillLevel ?? this.skillLevel,
+        matchType: matchType ?? this.matchType,
         dateFrom: dateFrom ?? this.dateFrom,
         dateTo: dateTo ?? this.dateTo,
       );
@@ -57,7 +68,7 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
         Row(children: [
-          const Text('Filter Matches',
+          const Text('Lọc trận đấu',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
                   color: ModernTheme.textPremiumDark)),
           const Spacer(),
@@ -66,20 +77,20 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
               onPressed: () {
                 setState(() => _filter = const MatchFilter());
               },
-              child: const Text('Clear all',
+              child: const Text('Xóa tất cả',
                   style: TextStyle(color: Colors.red, fontSize: 12)),
             ),
         ]),
         const SizedBox(height: 20),
 
         // Status filter
-        const Text('Status', style: TextStyle(fontWeight: FontWeight.bold,
+        const Text('Trạng thái', style: TextStyle(fontWeight: FontWeight.bold,
             color: ModernTheme.textPremiumDark, fontSize: 13)),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
           for (final s in ['all', 'open', 'full', 'completed'])
             ChoiceChip(
-              label: Text(s == 'all' ? 'All' : s[0].toUpperCase() + s.substring(1)),
+              label: Text(s == 'all' ? 'Tất cả' : (s == 'open' ? 'Mở' : (s == 'full' ? 'Đã đầy' : 'Đã kết thúc'))),
               selected: _filter.status == s,
               selectedColor: ModernTheme.accentGreen.withValues(alpha: 0.2),
               onSelected: (_) => setState(() => _filter = _filter.copyWith(status: s)),
@@ -87,15 +98,45 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
         ]),
         const SizedBox(height: 16),
 
+        // Skill Level filter
+        const Text('Trình độ', style: TextStyle(fontWeight: FontWeight.bold,
+            color: ModernTheme.textPremiumDark, fontSize: 13)),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: [
+          for (final l in ['all', 'Nghiệp dư', 'Trung bình', 'Khá', 'Chuyên nghiệp'])
+            ChoiceChip(
+              label: Text(l == 'all' ? 'Mọi trình độ' : l),
+              selected: _filter.skillLevel == l,
+              selectedColor: ModernTheme.accentGreen.withValues(alpha: 0.2),
+              onSelected: (_) => setState(() => _filter = _filter.copyWith(skillLevel: l)),
+            ),
+        ]),
+        const SizedBox(height: 16),
+
+        // Match Type filter
+        const Text('Loại trận đấu', style: TextStyle(fontWeight: FontWeight.bold,
+            color: ModernTheme.textPremiumDark, fontSize: 13)),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: [
+          for (final t in ['all', 'Giao lưu', 'Luyện tập', 'Đấu giải', 'Competitive'])
+            ChoiceChip(
+              label: Text(t == 'all' ? 'Mọi loại' : t),
+              selected: _filter.matchType == t,
+              selectedColor: ModernTheme.accentGreen.withValues(alpha: 0.2),
+              onSelected: (_) => setState(() => _filter = _filter.copyWith(matchType: t)),
+            ),
+        ]),
+        const SizedBox(height: 16),
+
         // Court filter
-        const Text('Court', style: TextStyle(fontWeight: FontWeight.bold,
+        const Text('Sân', style: TextStyle(fontWeight: FontWeight.bold,
             color: ModernTheme.textPremiumDark, fontSize: 13)),
         const SizedBox(height: 8),
         DropdownButtonFormField<String?>(
           value: _filter.courtId,
-          hint: const Text('Any court'),
+          hint: const Text('Bất kỳ sân nào'),
           items: [
-            const DropdownMenuItem<String?>(value: null, child: Text('Any court')),
+            const DropdownMenuItem<String?>(value: null, child: Text('Bất kỳ sân nào')),
             ...courts.map((c) => DropdownMenuItem<String?>(value: c.id, child: Text(c.name))),
           ],
           onChanged: (v) => setState(() =>
@@ -109,12 +150,12 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
         const SizedBox(height: 16),
 
         // Date filter
-        const Text('Date', style: TextStyle(fontWeight: FontWeight.bold,
+        const Text('Ngày', style: TextStyle(fontWeight: FontWeight.bold,
             color: ModernTheme.textPremiumDark, fontSize: 13)),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(child: _DateButton(
-            label: _filter.dateFrom != null ? fmt.format(_filter.dateFrom!) : 'From',
+            label: _filter.dateFrom != null ? fmt.format(_filter.dateFrom!) : 'Từ',
             onTap: () async {
               final d = await showDatePicker(
                 context: context, initialDate: _filter.dateFrom ?? DateTime.now(),
@@ -126,7 +167,7 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
           )),
           const SizedBox(width: 10),
           Expanded(child: _DateButton(
-            label: _filter.dateTo != null ? fmt.format(_filter.dateTo!) : 'To',
+            label: _filter.dateTo != null ? fmt.format(_filter.dateTo!) : 'Đến',
             onTap: () async {
               final d = await showDatePicker(
                 context: context, initialDate: _filter.dateTo ?? DateTime.now(),
@@ -141,7 +182,7 @@ class _MatchFilterSheetState extends State<MatchFilterSheet> {
 
         ElevatedButton(
           onPressed: () => Navigator.pop(context, _filter),
-          child: const Text('APPLY FILTER',
+          child: const Text('ÁP DỤNG BỘ LỌC',
               style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
         ),
       ]),

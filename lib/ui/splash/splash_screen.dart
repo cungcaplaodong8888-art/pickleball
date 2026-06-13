@@ -57,16 +57,52 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _navigate() async {
+    final router = GoRouter.of(context);
     try {
       final prefs = await SharedPreferences.getInstance();
       final seen = prefs.getBool('onboarding_seen') ?? false;
-      final session = Supabase.instance.client.auth.currentSession;
       if (!mounted) return;
-      if (!seen) { context.go('/onboarding'); return; }
-      if (session != null) { context.go('/home'); return; }
-      context.go('/login');
+      if (!seen) { router.go('/onboarding'); return; }
+
+      // Đợi Supabase restore session từ storage (tối đa 3s)
+      Session? session = Supabase.instance.client.auth.currentSession;
+      if (session == null) {
+        try {
+          final res = await Supabase.instance.client.auth.refreshSession()
+              .timeout(const Duration(seconds: 3));
+          session = res.session;
+        } catch (_) {
+          // Không có session hợp lệ
+        }
+      }
+
+      // Buffer nhỏ để đảm bảo auth state propagate xong
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted) return;
+
+      if (session == null) {
+        router.go('/login');
+        return;
+      }
+
+      // Navigate theo role từ Supabase user metadata
+      final user = Supabase.instance.client.auth.currentUser;
+      final role = (user?.userMetadata?['role'] as String?)?.toLowerCase() ?? 'player';
+      debugPrint('[Splash] session restored → userId=${user?.id}, role=$role');
+
+      switch (role) {
+        case 'admin':
+          router.go('/home/admin');
+          break;
+        case 'owner':
+          router.go('/home/owner-dashboard');
+          break;
+        default:
+          router.go('/home');
+      }
     } catch (_) {
-      if (mounted) context.go('/login');
+      if (!mounted) return;
+      router.go('/login');
     }
   }
 
@@ -132,7 +168,7 @@ class _SplashScreenState extends State<SplashScreen>
                             fontWeight: FontWeight.w900, letterSpacing: -0.5)),
                   ),
                   const SizedBox(height: 6),
-                  Text('Connect · Compete · Grow',
+                  Text('Kết nối · Thi đấu · Phát triển',
                       style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.45),
                           fontSize: 14, letterSpacing: 1.5)),

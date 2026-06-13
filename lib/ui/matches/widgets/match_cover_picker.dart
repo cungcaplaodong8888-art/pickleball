@@ -39,7 +39,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
 
       final bytes = await ImageHelper.resizePostImage(file);
       if (bytes == null) {
-        throw Exception('Cannot process image. Please try another file.');
+        throw Exception('Không thể xử lý hình ảnh. Vui lòng thử tệp khác.');
       }
 
       final path = 'match-covers/${DateTime.now().millisecondsSinceEpoch}.jpg';
@@ -82,7 +82,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'ROOM COVER',
+          'ẢNH PHÒNG',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -92,7 +92,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Upload a room image to give the match card a premium visual anchor.',
+          'Tải lên ảnh phòng để tạo điểm nhấn chuyên nghiệp cho trận đấu.',
           style: TextStyle(
             fontSize: 13,
             height: 1.35,
@@ -223,7 +223,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
                                   ),
                                 ),
                                 child: Text(
-                                  hasImage ? 'ACTIVE COVER' : 'OPTIONAL IMAGE',
+                                  hasImage ? 'ẢNH HIỆN TẠI' : 'ẢNH TÙY CHỌN',
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.92),
                                     fontSize: 10,
@@ -243,8 +243,8 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
                               const SizedBox(height: 10),
                               Text(
                                 hasImage
-                                    ? 'Tap to replace room image'
-                                    : 'Choose a room image',
+                                    ? 'Nhấn để thay đổi ảnh phòng'
+                                    : 'Chọn ảnh cho phòng đấu',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 16,
@@ -255,8 +255,8 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
                               const SizedBox(height: 6),
                               Text(
                                 hasImage
-                                    ? 'This image will be used on both owner and player match cards.'
-                                    : 'If you skip this step, the app still creates the room normally.',
+                                    ? 'Ảnh này sẽ hiển thị trên cả giao diện chủ sân và người chơi.'
+                                    : 'Nếu bỏ qua, phòng đấu vẫn được tạo với ảnh mặc định.',
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.76),
                                   fontSize: 12,
@@ -274,7 +274,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
         ),
         const SizedBox(height: 10),
         Text(
-          'No image selected: room creation still works and the card falls back safely.',
+          'Chưa chọn ảnh: phòng vẫn hoạt động bình thường với ảnh mặc định.',
           style: TextStyle(
             fontSize: 12,
             height: 1.35,
@@ -314,7 +314,7 @@ class _MatchCoverPickerState extends State<MatchCoverPicker> {
             left: 18,
             bottom: 18,
             child: Text(
-              'MATCH VISUAL',
+              'HÌNH ẢNH TRẬN ĐẤU',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.16),
                 fontSize: 19,

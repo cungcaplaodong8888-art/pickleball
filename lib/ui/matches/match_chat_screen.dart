@@ -36,7 +36,7 @@ class _MatchChatScreenState extends State<MatchChatScreen> {
       try {
         final p = await _supabase.from('profiles').select('display_name')
             .eq('id', _myId!).single();
-        _myName = p['display_name'] as String? ?? 'Me';
+        _myName = p['display_name'] as String? ?? 'Tôi';
       } catch (_) {}
     }
     await _load();
@@ -114,15 +114,15 @@ class _MatchChatScreenState extends State<MatchChatScreen> {
     try {
       await _supabase.from('messages').insert({
         'sender_id': _myId,
-        'receiver_id': widget.matchId, // group key
-        'message': text,
+        'receiver_id': widget.matchId,
+        'content': text,
       });
       // Optimistic add
       setState(() {
         _messages.add(_ChatEntry(
           id: DateTime.now().toIso8601String(),
           senderId: _myId!,
-          senderName: _myName ?? 'Me',
+          senderName: _myName ?? 'Tôi',
           message: text,
           createdAt: DateTime.now(),
         ));
@@ -168,7 +168,7 @@ class _MatchChatScreenState extends State<MatchChatScreen> {
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14,
                     color: ModernTheme.textPremiumDark),
                 maxLines: 1, overflow: TextOverflow.ellipsis),
-            const Text('Match Group Chat',
+            const Text('Nhóm trò chuyện trận đấu',
                 style: TextStyle(fontSize: 11, color: Colors.grey)),
           ])),
         ]),
@@ -179,8 +179,8 @@ class _MatchChatScreenState extends State<MatchChatScreen> {
               ? const Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   Icon(Icons.chat_outlined, size: 52, color: Colors.grey),
                   SizedBox(height: 10),
-                  Text('No messages yet.', style: TextStyle(color: Colors.grey)),
-                  Text('Say something to your team!',
+                  Text('Chưa có tin nhắn nào.', style: TextStyle(color: Colors.grey)),
+                  Text('Hãy nói điều gì đó với đồng đội của bạn!',
                       style: TextStyle(color: Colors.grey, fontSize: 12)),
                 ]))
               : ListView.builder(
@@ -213,7 +213,7 @@ class _MatchChatScreenState extends State<MatchChatScreen> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     decoration: const InputDecoration(
-                      hintText: 'Message teammates…',
+                      hintText: 'Nhắn tin cho đồng đội…',
                       contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       border: InputBorder.none, filled: false,
                     ),
@@ -263,7 +263,7 @@ class _ChatEntry {
       senderId: j['sender_id']?.toString() ?? '',
       senderName: profile?['display_name'] as String? ?? 'Player',
       senderPhotoUrl: profile?['avatar_url'] as String?,
-      message: j['message'] as String? ?? '',
+      message: j['content'] as String? ?? j['message'] as String? ?? '',
       createdAt: DateTime.tryParse(j['created_at'] ?? '') ?? DateTime.now(),
     );
   }

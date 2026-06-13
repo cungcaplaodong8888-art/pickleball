@@ -1,10 +1,14 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:provider/provider.dart';
 
-import '../../../core/theme/modern_theme.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/proximity_helper.dart';
+import '../../../core/utils/ui_utils.dart';
 import '../../../data/models/match_model.dart';
+import '../../../logic/court_provider.dart';
+import '../../map/cluster_detail_screen.dart';
 
 class MatchPreviewCard extends StatelessWidget {
   final MatchModel match;
@@ -29,18 +33,16 @@ class MatchPreviewCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final statusColor = _statusColor(match.status);
-    final surfaceColor = isDark ? const Color(0xFF0B131A) : Colors.white;
-    final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.06)
-        : const Color(0xFFE8ECF2);
+    final surfaceColor = isDark ? AppColors.surfaceCard : Colors.white;
+    final borderColor = isDark ? AppColors.divider : const Color(0xFFE8ECF2);
     final title = _titleFor(match);
     final distanceLabel = _distanceLabel();
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: AppSpacing.md),
       decoration: BoxDecoration(
         color: surfaceColor,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: AppRadius.cardBR,
         border: Border.all(color: borderColor),
         boxShadow: isDark
             ? [
@@ -105,7 +107,7 @@ class MatchPreviewCard extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                title,
+                                sanitizeText(title),
                                 maxLines: compact ? 1 : 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -118,7 +120,7 @@ class MatchPreviewCard extends StatelessWidget {
                               const SizedBox(height: 4),
                               if (match.courtName != null)
                                 Text(
-                                  match.courtName!,
+                                  sanitizeText(match.courtName!),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -142,6 +144,7 @@ class MatchPreviewCard extends StatelessWidget {
                                   child: _CapacityPill(
                                     current: match.playerCount,
                                     capacity: match.capacity,
+                                    waitlistCount: match.waitlistCount,
                                   ),
                                 ),
                               ],
@@ -156,6 +159,7 @@ class MatchPreviewCard extends StatelessWidget {
                               _CapacityPill(
                                 current: match.playerCount,
                                 capacity: match.capacity,
+                                waitlistCount: match.waitlistCount,
                               ),
                             ],
                           );
@@ -181,15 +185,11 @@ class MatchPreviewCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         _InfoBadge(
-                          label: match.matchType?.isNotEmpty == true
-                              ? match.matchType!
-                              : 'Friendly',
+                          label: localizeMatchType(match.matchType),
                           color: const Color(0xFF47B5FF),
                         ),
                         _InfoBadge(
-                          label: match.skillLevel?.isNotEmpty == true
-                              ? match.skillLevel!
-                              : 'Open',
+                          label: localizeSkillLevel(match.skillLevel),
                           color: const Color(0xFFEEA63B),
                         ),
                         if (match.matchTime != null)
@@ -202,34 +202,7 @@ class MatchPreviewCard extends StatelessWidget {
                     const SizedBox(height: 12),
                     _buildParticipantRow(context, isDark),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: 14,
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.68)
-                              : Colors.grey.shade600,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            match.courtName != null
-                                ? 'Court: ${match.courtName!}'
-                                : 'Court is being updated',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.84)
-                                  : Colors.grey.shade700,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    _buildLocationRow(context, isDark),
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -262,25 +235,20 @@ class MatchPreviewCard extends StatelessWidget {
                       const SizedBox(height: 10),
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.05)
-                              : const Color(0xFFF7F9FC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.06)
-                                : Colors.transparent,
-                          ),
-                        ),
+                        padding: const EdgeInsets.all(AppSpacing.sm + 2),
+                        decoration: isDark
+                            ? AppDecorations.cardSubtle
+                            : BoxDecoration(
+                                color: const Color(0xFFF7F9FC),
+                                borderRadius: AppRadius.chipBR,
+                              ),
                         child: Text(
-                          match.notes!,
+                          sanitizeText(match.notes!),
                           maxLines: compact ? 1 : 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: isDark
-                                ? Colors.white.withValues(alpha: 0.82)
+                                ? AppColors.textSecondary
                                 : Colors.grey.shade700,
                             fontSize: 12,
                             fontStyle: FontStyle.italic,
@@ -335,7 +303,7 @@ class MatchPreviewCard extends StatelessWidget {
               left: 16,
               bottom: 16,
               child: Text(
-                match.courtName ?? 'Room cover',
+                match.courtName ?? 'Ảnh phòng',
                 style: TextStyle(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.28)
@@ -380,18 +348,140 @@ class MatchPreviewCard extends StatelessWidget {
     );
   }
 
+  Widget _buildLocationRow(BuildContext context, bool isDark) {
+    // Try to look up cluster name from CourtProvider
+    String? clusterName;
+    String? clusterId;
+    String courtName = match.courtName != null
+        ? sanitizeText(match.courtName!)
+        : '';
+
+    if (match.courtId != null) {
+      try {
+        final courts = context.read<CourtProvider>().courts;
+        final court = courts.cast<dynamic>().firstWhere(
+              (c) => c.id == match.courtId,
+              orElse: () => null,
+            );
+        if (court != null) {
+          final cn = court.clusterName as String?;
+          if (cn != null && cn.isNotEmpty) clusterName = cn;
+          final cid = court.clusterId as String?;
+          if (cid != null && cid.isNotEmpty) clusterId = cid;
+          if (courtName.isEmpty && (court.name as String).isNotEmpty) {
+            courtName = court.name as String;
+          }
+        }
+      } catch (_) {
+        // CourtProvider not available in this context — safe fallback
+      }
+    }
+
+    if (courtName.isEmpty) courtName = 'Đang cập nhật sân';
+
+    final iconColor = isDark
+        ? Colors.white.withValues(alpha: 0.68)
+        : Colors.grey.shade600;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Icon(Icons.location_on_outlined, size: 14, color: iconColor),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: clusterName != null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Cluster name — tappable → ClusterDetailScreen
+                    GestureDetector(
+                      onTap: clusterId != null
+                          ? () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => ClusterDetailScreen(
+                                    clusterId: clusterId!,
+                                    clusterName: clusterName!,
+                                  ),
+                                ),
+                              )
+                          : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              clusterName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyles.cardTitle.copyWith(
+                                fontSize: 12,
+                                color: isDark
+                                    ? AppColors.primary
+                                    : AppColors.accent,
+                                decoration: clusterId != null
+                                    ? TextDecoration.underline
+                                    : null,
+                                decorationColor: isDark
+                                    ? AppColors.primary.withValues(alpha: 0.5)
+                                    : AppColors.accent.withValues(alpha: 0.5),
+                              ),
+                            ),
+                          ),
+                          if (clusterId != null) ...[
+                            const SizedBox(width: 3),
+                            Icon(Icons.open_in_new_rounded,
+                                size: 10,
+                                color: isDark
+                                    ? AppColors.primary.withValues(alpha: 0.6)
+                                    : AppColors.accent.withValues(alpha: 0.6)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Text(
+                      courtName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption.copyWith(
+                        color: isDark
+                            ? AppColors.textSecondary
+                            : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  courtName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.84)
+                        : Colors.grey.shade700,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildParticipantRow(BuildContext context, bool isDark) {
     final visibleProfiles = match.playerProfiles
         .whereType<Map>()
-        .map((raw) => Map<String, dynamic>.from(raw as Map))
+        .map((raw) => Map<String, dynamic>.from(raw))
         .take(4)
         .toList();
 
     if (visibleProfiles.isEmpty) {
       return Text(
-        match.playerCount == 0
-            ? 'No players yet'
-            : '${match.playerCount}/${match.capacity} players joined',
+        formatPeopleJoined(match.playerCount),
         style: TextStyle(
           color: isDark
               ? Colors.white.withValues(alpha: 0.70)
@@ -473,17 +563,15 @@ class MatchPreviewCard extends StatelessWidget {
   }
 
   String _participantText() {
-    if (match.playerCount <= 0) return '0/${match.capacity} players';
-    if (match.playerCount == 1) return '1 player joined';
-    return '${match.playerCount}/${match.capacity} players joined';
+    return formatPeopleJoined(match.playerCount);
   }
 
   String _titleFor(MatchModel match) {
-    if (match.title?.trim().isNotEmpty == true) return match.title!.trim();
-    if (match.courtName?.trim().isNotEmpty == true) {
-      return 'Match at ${match.courtName!.trim()}';
-    }
-    return 'Game room #${match.id.substring(0, 6)}';
+    return sanitizeMatchTitle(
+      match.title,
+      courtName: match.courtName,
+      fallbackId: match.id,
+    );
   }
 
   String? _distanceLabel() {
@@ -495,15 +583,15 @@ class MatchPreviewCard extends StatelessWidget {
       match.courtLatitude!,
       match.courtLongitude!,
     );
-    if (km < 3) return '🔥 GAN BAN';
-    if (km < 10) return '📍 GAN';
+    if (km < 3) return '🔥 Gần bạn';
+    if (km < 10) return '📍 Gần';
     return ProximityHelper.formatDistance(km);
   }
 
   String _timeLabel(DateTime dt) {
     final local = TimeOfDay.fromDateTime(dt);
     final hour = local.hourOfPeriod == 0 ? 12 : local.hourOfPeriod;
-    final suffix = local.period == DayPeriod.am ? 'AM' : 'PM';
+    final suffix = local.period == DayPeriod.am ? 'SA' : 'CH';
     return '$hour:${local.minute.toString().padLeft(2, '0')} $suffix';
   }
 
@@ -529,24 +617,7 @@ class MatchPreviewCard extends StatelessWidget {
   }
 
   static String _statusLabel(String status) {
-    switch (status) {
-      case 'open':
-        return 'OPEN';
-      case 'full':
-        return 'FULL';
-      case 'in_progress':
-        return 'IN_PROGRESS';
-      case 'pending_confirmation':
-        return 'PENDING';
-      case 'disputed':
-        return 'DISPUTED';
-      case 'completed':
-        return 'COMPLETED';
-      case 'cancelled':
-        return 'CANCELLED';
-      default:
-        return status.toUpperCase();
-    }
+    return localizeMatchStatus(status).toUpperCase();
   }
 }
 
@@ -613,8 +684,9 @@ class _HeaderChip extends StatelessWidget {
 class _CapacityPill extends StatelessWidget {
   final int current;
   final int capacity;
+  final int waitlistCount;
 
-  const _CapacityPill({required this.current, required this.capacity});
+  const _CapacityPill({required this.current, required this.capacity, this.waitlistCount = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -630,23 +702,34 @@ class _CapacityPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(
-            '$current/$capacity',
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w900,
-              fontSize: 16,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                isFull ? 'Đã đầy' : formatCapacityLabel(current, capacity),
+                style: TextStyle(
+                  color: isFull ? const Color(0xFFFFD27A) : Colors.white70,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ],
           ),
-          Text(
-            isFull ? 'FULL' : 'slots',
-            style: TextStyle(
-              color: isFull ? const Color(0xFFFFD27A) : Colors.white70,
-              fontSize: 9,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
+          if (waitlistCount > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              '+$waitlistCount chờ',
+              style: const TextStyle(
+                color: Color(0xFFE57C23),
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.3,
+              ),
             ),
-          ),
+          ]
         ],
       ),
     );
@@ -676,7 +759,7 @@ class _InfoBadge extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: color,
-            fontSize: 9,
+            fontSize: 10,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.35,
           ),

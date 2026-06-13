@@ -36,7 +36,7 @@ class _MessagesInboxScreenState extends State<MessagesInboxScreen> {
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
       appBar: AppBar(
-        title: const Text('Messages',
+        title: const Text('Tin nhắn',
             style: TextStyle(fontWeight: FontWeight.bold,
                 color: ModernTheme.textPremiumDark)),
         backgroundColor: ModernTheme.surfaceWhite,
@@ -46,7 +46,7 @@ class _MessagesInboxScreenState extends State<MessagesInboxScreen> {
           // New Chat button
           IconButton(
             icon: const Icon(Icons.edit_outlined, color: ModernTheme.accentGreen),
-            tooltip: 'New Message',
+            tooltip: 'Tin nhắn mới',
             onPressed: () => _showNewChatSheet(context),
           ),
         ],
@@ -96,17 +96,17 @@ class _MessagesInboxScreenState extends State<MessagesInboxScreen> {
                           size: 52, color: Colors.grey.shade400),
                     ),
                     const SizedBox(height: 16),
-                    const Text('No messages yet.',
+                    const Text('Chưa có tin nhắn nào.',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500,
                             color: ModernTheme.textPremiumDark)),
                     const SizedBox(height: 6),
-                    const Text('Start a conversation with a friend.',
+                    const Text('Bắt đầu trò chuyện với bạn bè.',
                         style: TextStyle(color: Colors.grey)),
                     const SizedBox(height: 20),
                     ElevatedButton.icon(
                       onPressed: () => _showNewChatSheet(context),
                       icon: const Icon(Icons.person_add_outlined, size: 16),
-                      label: const Text('New Message'),
+                      label: const Text('Tin nhắn mới'),
                       style: ElevatedButton.styleFrom(minimumSize: const Size(0, 40)),
                     ),
                   ]),
@@ -270,23 +270,13 @@ class _ConvTile extends StatelessWidget {
 class _NewChatSheet extends StatelessWidget {
   const _NewChatSheet();
 
-  String _timeLabel(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return 'now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m';
-    if (diff.inDays < 1) return DateFormat('h:mm a').format(dt);
-    if (diff.inDays < 7) return DateFormat('EEE').format(dt);
-    return DateFormat('MMM d').format(dt);
-  }
-
   @override
   Widget build(BuildContext context) {
     final friends = context.watch<FriendProvider>().friends;
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('New Message',
+        const Text('Tin nhắn mới',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
                 color: ModernTheme.textPremiumDark)),
         const SizedBox(height: 16),
@@ -296,7 +286,7 @@ class _NewChatSheet extends StatelessWidget {
             child: Column(children: [
               Icon(Icons.people_outline, size: 44, color: Colors.grey),
               SizedBox(height: 12),
-              Text('Add friends first to start\na conversation.',
+              Text('Thêm bạn bè để bắt đầu trò chuyện.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey)),
             ]),
@@ -318,7 +308,7 @@ class _NewChatSheet extends StatelessWidget {
                             ? NetworkImage(f.friendPhotoUrl!) : null,
                         backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
                         child: f.friendPhotoUrl == null
-                            ? Text(f.friendName[0].toUpperCase(),
+                            ? Text(f.friendName.isNotEmpty ? f.friendName[0].toUpperCase() : "?",
                                 style: const TextStyle(
                                     color: ModernTheme.accentGreen,
                                     fontWeight: FontWeight.bold))

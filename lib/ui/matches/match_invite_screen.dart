@@ -39,7 +39,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
       await _supabase.from('notifications').insert({
         'user_id': friend.friendId,
         'type': 'match',
-        'message': '${context.read<AuthProvider>().user?.displayName ?? "Someone"} invited you to join a match! Open the Matches tab to see it.',
+        'message': '${context.read<AuthProvider>().user?.displayName ?? "Ai đó"} đã mời bạn tham gia một trận đấu! Mở tab Trận đấu để xem.',
         'read': false,
       });
       setState(() {
@@ -47,11 +47,11 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
         _sending.remove(friend.friendId);
       });
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('✅ Invite sent to ${friend.friendName}!')));
+          SnackBar(content: Text('✅ Đã gửi lời mời đến ${friend.friendName}!')));
     } catch (e) {
       setState(() => _sending.remove(friend.friendId));
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to invite: $e')));
+          SnackBar(content: Text('Gửi lời mời thất bại: $e')));
     }
   }
 
@@ -63,7 +63,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
       appBar: AppBar(
-        title: const Text('Invite Friends',
+        title: const Text('Mời bạn bè',
             style: TextStyle(fontWeight: FontWeight.bold,
                 color: ModernTheme.textPremiumDark)),
         backgroundColor: ModernTheme.surfaceWhite,
@@ -90,7 +90,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
               Text(widget.matchTitle,
                   style: const TextStyle(fontWeight: FontWeight.bold,
                       color: ModernTheme.textPremiumDark)),
-              const Text('Invite friends to join this match',
+              const Text('Mời bạn bè tham gia trận đấu này',
                   style: TextStyle(color: Colors.grey, fontSize: 12)),
             ])),
           ]),
@@ -107,9 +107,9 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
                       children: [
                         Icon(Icons.people_outline, size: 56, color: Colors.grey),
                         SizedBox(height: 12),
-                        Text('No friends yet.',
+                        Text('Chưa có bạn bè.',
                             style: TextStyle(color: Colors.grey, fontSize: 16)),
-                        Text('Add friends to invite them to matches.',
+                        Text('Thêm bạn bè để mời họ tham gia trận đấu.',
                             style: TextStyle(color: Colors.grey)),
                       ],
                     ))
@@ -129,7 +129,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
                                   ? NetworkImage(f.friendPhotoUrl!) : null,
                               backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
                               child: f.friendPhotoUrl == null
-                                  ? Text(f.friendName[0].toUpperCase(),
+                                  ? Text(f.friendName.isNotEmpty ? f.friendName[0].toUpperCase() : "?",
                                       style: const TextStyle(
                                           color: ModernTheme.accentGreen,
                                           fontWeight: FontWeight.bold))
@@ -141,7 +141,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
                                 style: const TextStyle(fontSize: 12)),
                             trailing: invited
                                 ? const Chip(
-                                    label: Text('Invited ✓',
+                                    label: Text('Đã mời ✓',
                                         style: TextStyle(fontSize: 11,
                                             color: ModernTheme.accentGreen)),
                                     backgroundColor: Color(0xFFE8FAF0),
@@ -156,7 +156,7 @@ class _MatchInviteScreenState extends State<MatchInviteScreen> {
                                         style: ElevatedButton.styleFrom(
                                             minimumSize: const Size(0, 32),
                                             padding: const EdgeInsets.symmetric(horizontal: 14)),
-                                        child: const Text('Invite',
+                                        child: const Text('Mời',
                                             style: TextStyle(fontSize: 12)),
                                       ),
                           ),

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/modern_theme.dart';
@@ -24,11 +24,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 5, vsync: this);
-    Future.microtask(() {
+    _tab = TabController(length: 4, vsync: this);
+    Future.microtask(() async {
       if (!mounted) return;
       context.read<UserProvider>().loadPlayers();
       context.read<CourtProvider>().loadCourts();
+
+      // ── DEBUG ──────────────────────────────────────────────────
+      final user = Supabase.instance.client.auth.currentUser;
+      debugPrint('USER: $user');
+      try {
+        final data = await Supabase.instance.client.from('profiles').select();
+        debugPrint('DATA (${(data as List).length} rows): $data');
+      } catch (e) {
+        debugPrint('DATA ERROR: $e');
+      }
+      try {
+        final posts = await Supabase.instance.client.from('feed_posts').select();
+        debugPrint('FEED RAW: $posts');
+        debugPrint('FEED_POSTS (${(posts as List).length} rows): $posts');
+      } catch (e) {
+        debugPrint('FEED_POSTS ERROR: $e');
+      }
+      // ───────────────────────────────────────────────────────────
     });
   }
 
@@ -46,7 +64,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
       appBar: AppBar(
-        title: const Text('Admin Dashboard',
+        title: const Text('Bảng điều khiển Admin',
             style: TextStyle(fontWeight: FontWeight.bold,
                 color: ModernTheme.textPremiumDark)),
         backgroundColor: ModernTheme.surfaceWhite,
@@ -120,9 +138,9 @@ class _UsersTabState extends State<_UsersTab> {
 
     // Lọc theo role
     final roleFiltered = allUsers.where((u) {
-      if (widget.roleFilter == 'owner') return u.role == UserRole.owner;
-      if (widget.roleFilter == 'admin') return u.role == UserRole.admin;
-      return u.role == UserRole.player;
+      if (widget.roleFilter == 'owner') return u.role == 'owner';
+      if (widget.roleFilter == 'admin') return u.role == 'admin';
+      return u.role == 'player';
     }).toList();
 
     final filtered = query.isEmpty
@@ -210,12 +228,13 @@ class _UserTile extends StatelessWidget {
   final AppUser user;
   const _UserTile({required this.user});
 
-  Color _roleColor(UserRole r) {
+  Color _roleColor(String r) {
     switch (r) {
-      case UserRole.admin:  return Colors.red;
-      case UserRole.owner:  return Colors.orange;
-      case UserRole.staff:  return Colors.indigo;
-      case UserRole.player: return ModernTheme.accentGreen;
+      case 'admin':  return Colors.red;
+      case 'owner':  return Colors.orange;
+      case 'staff':  return Colors.indigo;
+      case 'player': return ModernTheme.accentGreen;
+      default: return Colors.grey;
     }
   }
 
@@ -267,11 +286,11 @@ class _UserTile extends StatelessWidget {
               color: rc.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text(user.role.name,
+            child: Text(user.role,
                 style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: rc)),
           ),
           // Chỉ cho duyệt/từ chối owner chưa xác minh.
-          if (user.role == UserRole.owner && !user.isVerified) ...[
+          if (user.role == 'owner' && !user.isVerified) ...[
             const SizedBox(width: 6),
             OutlinedButton(
               onPressed: () => _confirmReject(context, user),
@@ -302,8 +321,10 @@ class _UserTile extends StatelessWidget {
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, size: 18, color: Colors.grey),
             onSelected: (v) {
-              if (v == 'view') Navigator.push(context,
+              if (v == 'view') {
+                Navigator.push(context,
                   MaterialPageRoute(builder: (_) => PlayerProfileScreen(playerId: user.id)));
+              }
               if (v == 'suspend') _confirmSuspend(context, user);
               if (v == 'approve_owner') _confirmApproveOwner(context, user);
               if (v == 'delete') _confirmDelete(context, user);
@@ -312,7 +333,7 @@ class _UserTile extends StatelessWidget {
               const PopupMenuItem(value: 'view',
                   child: Row(children: [Icon(Icons.person_outline, size: 16),
                       SizedBox(width: 8), Text('Xem hồ sơ')])),
-              if (user.role == UserRole.owner && !user.isVerified)
+              if (user.role == 'owner' && !user.isVerified)
                 const PopupMenuItem(value: 'approve_owner',
                     child: Row(children: [
                       Icon(Icons.verified_user_outlined, size: 16, color: Colors.green),
@@ -370,8 +391,10 @@ class _UserTile extends StatelessWidget {
                   context.read<UserProvider>().loadPlayers();
                 }
               } catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Lỗi: $e')));
+                }
               }
             },
             child: Text(isSuspended ? 'Mở khóa' : 'Khóa',
@@ -407,8 +430,10 @@ class _UserTile extends StatelessWidget {
                   context.read<UserProvider>().loadPlayers();
                 }
               } catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Lỗi: $e'), backgroundColor: Colors.red));
+                }
               }
             },
             child: const Text('Phê duyệt'),
@@ -442,8 +467,10 @@ class _UserTile extends StatelessWidget {
                   context.read<UserProvider>().loadPlayers();
                 }
               } catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Lỗi: $e'), backgroundColor: Colors.red));
+                }
               }
             },
             child: const Text('Từ chối'),
@@ -464,8 +491,9 @@ class _UserTile extends StatelessWidget {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () async {
+              final userProvider = context.read<UserProvider>();
               Navigator.pop(ctx);
-              final ok = await context.read<UserProvider>().deleteUserProfile(user.id);
+              final ok = await userProvider.deleteUserProfile(user.id);
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text(ok ? 'Đã xóa.' : 'Xóa thất bại.')));
@@ -506,10 +534,12 @@ class _ApprovalTabState extends State<_ApprovalTab> {
           .eq('is_verified', false)
           .order('created_at', ascending: false);
       debugPrint('[ApprovalTab] loaded ${(data as List).length} pending');
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         _pending = List<Map<String, dynamic>>.from(data);
         _loading = false;
       });
+      }
     } catch (e) {
       debugPrint('[ApprovalTab] load error: $e');
       if (mounted) setState(() => _loading = false);
@@ -531,8 +561,10 @@ class _ApprovalTabState extends State<_ApprovalTab> {
         behavior: SnackBarBehavior.floating,
       ));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Lỗi: $e'), backgroundColor: Colors.red));
+      }
     }
   }
 
@@ -551,8 +583,10 @@ class _ApprovalTabState extends State<_ApprovalTab> {
         behavior: SnackBarBehavior.floating,
       ));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Lỗi: $e'), backgroundColor: Colors.red));
+      }
     }
   }
 
@@ -630,7 +664,7 @@ class _ApprovalTabState extends State<_ApprovalTab> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      'role: ${p['role'] ?? 'unknown'}',
+                      'vai trò: ${p['role'] ?? 'không xác định'}',
                       style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,

@@ -2,7 +2,7 @@ import 'package:json_annotation/json_annotation.dart';
 
 part 'court_service_model.g.dart';
 
-@JsonSerializable()
+@JsonSerializable(fieldRename: FieldRename.snake)
 class CourtService {
   final String id;
   final String courtId;

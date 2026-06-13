@@ -273,22 +273,23 @@ class _BookingCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: ModernTheme.accentGreen.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
+                _buildStatusBadge(match.status ?? 'confirmed'),
+                if ((match.status ?? '') == 'payment_submitted') ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.check_circle, color: ModernTheme.accentGreen, size: 24),
+                    onPressed: () => context.read<MatchProvider>().confirmSlotPayment(match.id, match.hostId ?? ''),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
                   ),
-                  child: const Text(
-                    'DA XAC NHAN',
-                    style: TextStyle(
-                      color: ModernTheme.accentGreen,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.cancel, color: Colors.redAccent, size: 24),
+                    onPressed: () => context.read<MatchProvider>().rejectSlotPayment(match.id, match.hostId ?? ''),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
                   ),
-                ),
+                ],
                 Tooltip(
                   message: canCheckIn
                       ? 'Check-in booking nay'
@@ -296,7 +297,7 @@ class _BookingCard extends StatelessWidget {
                   child: OutlinedButton(
                     onPressed: canCheckIn
                         ? () {
-                            AppSoundService.play(AppSound.walletDeposit);
+                            AppSoundService.play(AppSound.notificationPop);
                             AppSnackbar.success(
                               context,
                               'Check-in thanh cong!',
@@ -322,6 +323,46 @@ class _BookingCard extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(String status) {
+    Color color;
+    String label;
+
+    switch (status) {
+      case 'payment_submitted':
+        color = Colors.orange;
+        label = 'CHO XAC NHAN';
+        break;
+      case 'payment_confirmed':
+      case 'confirmed':
+        color = ModernTheme.accentGreen;
+        label = 'DA XAC NHAN';
+        break;
+      case 'payment_rejected':
+        color = Colors.red;
+        label = 'TU CHOI';
+        break;
+      default:
+        color = Colors.grey;
+        label = status.toUpperCase();
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
         ),
       ),
     );

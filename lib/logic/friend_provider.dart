@@ -32,6 +32,8 @@ class FriendProvider extends ChangeNotifier {
     _streamFriendsController.add(friends);
   }
 
+
+
   Future<void> startStreamFriends(String myId) async {
     await AppSoundService.play(AppSound.friendAccepted); // 🔊
     loadAll(myId);
@@ -56,44 +58,73 @@ class FriendProvider extends ChangeNotifier {
   Future<void> _loadFriends(String myId) async {
     try {
       debugPrint('[Friend] _loadFriends for $myId');
-      final response = await _supabase
+
+      // Lấy theo cả 2 schema cũ và mới
+      final rows = await _supabase
           .from('friends')
-          .select()
-          .or('user1.eq.$myId,user2.eq.$myId');
-      debugPrint('DEBUG: Raw friends data: $response');
+          .select('user_id, friend_id, status')
+          .or('user_id.eq.$myId,friend_id.eq.$myId')
+          .eq('status', 'accepted');
 
-      final Set<String> uniqueFriendIds = {};
-      final List<dynamic> uniqueRows = [];
-      for (final row in response) {
-        final friendId = row['user1'] == myId ? row['user2'] : row['user1'];
-        if (uniqueFriendIds.add(friendId)) {
-          uniqueRows.add(row);
-        }
-      }
-      final rows = uniqueRows
-          .where((row) => (row['status'] as String?) == 'accepted')
-          .toList();
+      debugPrint('[Friend] friends rows: ${rows.length}');
 
-      debugPrint('[Friend] Raw friends query returned ${rows.length} records');
+      final Set<String> seen = {};
+      final List<String> friendIds = [];
 
-      final List<Friend> result = [];
+      // Logic hợp nhất (Merge Logic) và Lọc trùng (De-duplication)
       for (final row in rows) {
-        final friendId = row['user1'] == myId ? row['user2'] : row['user1'];
-        try {
-          final profile = await _supabase
-              .from('profiles')
-              .select('id, display_name, avatar_url, elo_rating, wins')
-              .eq('id', friendId)
-              .single();
-          final friend = Friend.fromJson({...row, 'profiles': profile}, myId);
-          result.add(friend);
-        } catch (e) {
-          debugPrint('[Friend] Profile load failed for $friendId: $e');
+        final friendId = row['user_id'] == myId ? row['friend_id'] : row['user_id'];
+        if (friendId != null && friendId.toString().isNotEmpty && seen.add(friendId.toString())) {
+          friendIds.add(friendId.toString());
         }
       }
+
+      if (friendIds.isEmpty) {
+        _friends = [];
+        _emitFriends([]);
+        return;
+      }
+
+      // Bước 2: query profiles một lần bằng inFilter
+      final profiles = await _supabase
+          .from('profiles')
+          .select('id, display_name, avatar_url, elo_rating, wins, updated_at')
+          .inFilter('id', friendIds);
+
+      debugPrint('[Friend] profiles fetched: ${profiles.length}');
+      if (profiles.isNotEmpty) {
+        debugPrint('[Friend] sample profile: ${profiles.first}');
+      }
+
+      // Build Friend trực tiếp từ profile — không qua fromJson để tránh key conflict
+      final List<Friend> result = [];
+      for (final p in profiles) {
+        final id = p['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+
+        final updatedAtRaw = p['updated_at'];
+        final DateTime? lastActiveAt = updatedAtRaw != null
+            ? DateTime.tryParse(updatedAtRaw.toString())
+            : null;
+        final bool isOnline = lastActiveAt != null &&
+            DateTime.now().difference(lastActiveAt) <=
+                const Duration(minutes: 5);
+
+        result.add(Friend(
+          friendId: id,
+          friendName: p['display_name'] as String? ?? 'Unknown',
+          friendPhotoUrl: p['avatar_url'] as String?,
+          eloRating: (p['elo_rating'] as num?)?.toInt() ?? 1000,
+          wins: (p['trận thắng'] as num?)?.toInt() ?? 0,
+          isOnline: isOnline,
+          status: 'accepted',
+          lastActiveAt: lastActiveAt,
+        ));
+      }
+
       _friends = result;
       _emitFriends(result);
-      debugPrint('[Friend] ✅ Loaded ${result.length} friends (streamed)');
+      debugPrint('[Friend] ✅ Loaded ${result.length} friends');
     } catch (e) {
       debugPrint('[Friend] _loadFriends: ❌ ERROR - $e');
       _friends = [];
@@ -104,12 +135,46 @@ class FriendProvider extends ChangeNotifier {
   Future<void> _loadIncoming(String myId) async {
     try {
       final data = await _supabase
-          .from('friend_requests')
-          .select()
-          .eq('receiver', myId)
+          .from('friends')
+          .select('id, user_id, friend_id, status, created_at')
+          .eq('friend_id', myId)
           .eq('status', 'pending')
           .order('created_at', ascending: false);
-      _incomingRequests = data.map((j) => FriendRequest.fromJson(j)).toList();
+
+      if (data.isEmpty) { _incomingRequests = []; return; }
+
+      final mappedData = data.map((j) {
+        return {
+           'id': j['id'],
+           'sender': j['user_id']?.toString() ?? '',
+           'receiver': j['friend_id']?.toString() ?? '',
+           'status': j['status'],
+           'created_at': j['created_at'],
+        };
+      }).toList();
+
+      // Lấy tên + avatar của sender
+      final senderIds = mappedData
+          .map((j) => j['sender']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+
+      Map<String, Map<String, dynamic>> profileMap = {};
+      try {
+        final profiles = await _supabase
+            .from('profiles')
+            .select('id, display_name, avatar_url')
+            .inFilter('id', senderIds);
+        profileMap = { for (final p in profiles) p['id'].toString(): Map<String, dynamic>.from(p) };
+      } catch (e) {
+        debugPrint('[Friend] _loadIncoming profiles failed: $e');
+      }
+
+      _incomingRequests = mappedData.map((j) {
+        final sid = j['sender']?.toString() ?? '';
+        return FriendRequest.fromJson({...j, 'profiles': profileMap[sid]});
+      }).toList();
     } catch (e) {
       debugPrint('[Friend] _loadIncoming failed: $e');
       _incomingRequests = [];
@@ -119,11 +184,22 @@ class FriendProvider extends ChangeNotifier {
   Future<void> _loadOutgoing(String myId) async {
     try {
       final data = await _supabase
-          .from('friend_requests')
-          .select()
-          .eq('sender', myId)
+          .from('friends')
+          .select('id, user_id, friend_id, status, created_at')
+          .eq('user_id', myId)
+          .eq('status', 'pending')
           .order('created_at', ascending: false);
-      _outgoingRequests = data.map((j) => FriendRequest.fromJson(j)).toList();
+
+      final mappedData = data.map((j) {
+        return {
+           'id': j['id'],
+           'sender': j['user_id']?.toString() ?? '',
+           'receiver': j['friend_id']?.toString() ?? '',
+           'status': j['status'],
+           'created_at': j['created_at'],
+        };
+      }).toList();
+      _outgoingRequests = mappedData.map((j) => FriendRequest.fromJson(j)).toList();
     } catch (e) {
       debugPrint('[Friend] _loadOutgoing failed: $e');
       _outgoingRequests = [];
@@ -133,9 +209,11 @@ class FriendProvider extends ChangeNotifier {
   Future<bool> sendRequest(String myId, String receiverId) async {
     try {
       if (isFriend(receiverId)) return false;
-      await _supabase.from('friend_requests').insert({
-        'sender': myId,
-        'receiver': receiverId,
+      await _supabase.from('friends').insert({
+        'user_id': myId,
+        'friend_id': receiverId,
+        'user1': myId, // TODO: Remove in Phase 3
+        'user2': receiverId, // TODO: Remove in Phase 3
         'status': 'pending',
       });
       await _loadOutgoing(myId);
@@ -148,21 +226,14 @@ class FriendProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> acceptRequest(String myId, String friendId) async {
+  Future<bool> acceptRequest(String requestId) async {
     try {
       await _supabase
-          .from('friend_requests')
+          .from('friends')
           .update({'status': 'accepted'})
-          .eq('receiver', myId)
-          .eq('sender', friendId);
+          .eq('id', requestId);
 
-      final u1 = myId.compareTo(friendId) < 0 ? myId : friendId;
-      final u2 = myId.compareTo(friendId) < 0 ? friendId : myId;
-      await _supabase.from('friends').upsert({
-        'user1': u1,
-        'user2': u2,
-        'status': 'accepted',
-      });
+      final myId = _supabase.auth.currentUser!.id;
       await loadAll(myId);
       notifyListeners();
       AppSoundService.play(AppSound.friendAccepted);
@@ -176,8 +247,10 @@ class FriendProvider extends ChangeNotifier {
   Future<void> declineRequest(String requestId) async {
     try {
       await _supabase
-          .from('friend_requests')
-          .update({'status': 'declined'}).eq('id', requestId);
+          .from('friends')
+          .update({'status': 'declined'})
+          .eq('id', requestId);
+
       final myId = _supabase.auth.currentUser!.id;
       await loadAll(myId);
       notifyListeners();
@@ -188,9 +261,9 @@ class FriendProvider extends ChangeNotifier {
 
   Future<void> unfriend(String myId, String friendId) async {
     try {
-      final u1 = myId.compareTo(friendId) < 0 ? myId : friendId;
-      final u2 = myId.compareTo(friendId) < 0 ? friendId : myId;
-      await _supabase.from('friends').delete().eq('user1', u1).eq('user2', u2);
+      await _supabase.from('friends')
+          .delete()
+          .or('and(user_id.eq.$myId,friend_id.eq.$friendId),and(friend_id.eq.$myId,user_id.eq.$friendId),and(user1.eq.$myId,user2.eq.$friendId),and(user2.eq.$myId,user1.eq.$friendId)');
       await loadAll(myId);
       notifyListeners();
     } catch (e) {
@@ -200,9 +273,11 @@ class FriendProvider extends ChangeNotifier {
 
   Future<bool> blockUser(String myId, String blockedId) async {
     try {
-      await _supabase.from('friend_requests').upsert({
-        'sender': myId,
-        'receiver': blockedId,
+      await _supabase.from('friends').upsert({
+        'user_id': myId,
+        'friend_id': blockedId,
+        'user1': myId, // TODO: Remove in Phase 3
+        'user2': blockedId, // TODO: Remove in Phase 3
         'status': 'blocked',
       });
       await loadAll(myId);
@@ -230,8 +305,9 @@ class FriendProvider extends ChangeNotifier {
     try {
       final results = await _supabase
           .from('profiles')
-          .select()
-          .or('email.ilike.%$query%,display_name.ilike.%$query%')
+          .select(
+              'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at')
+          .or('phone.ilike.%$query%,display_name.ilike.%$query%')
           .neq('id', myId)
           .limit(20);
       return (results as List).map((json) => AppUser.fromJson(json)).toList();

@@ -1,17 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../core/services/app_sound_service.dart';
 import 'package:flutter/services.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
-import '../../logic/auth_provider.dart';
+import 'package:pickleball_app/l10n/app_localizations.dart';
+import '../../logic/feed_provider.dart';
 import '../../core/theme/modern_theme.dart';
 import '../../data/models/feed_item_model.dart';
 import '../community/player_profile_screen.dart';
 import '../community/widgets/comment_section_widget.dart';
 import '../widgets/smooth_interactions.dart';
-import '../widgets/skeleton_loader.dart';
 
 class FeedCard extends StatefulWidget {
   final FeedItem item;
@@ -42,6 +40,7 @@ class _FeedCardState extends State<FeedCard>
   // Optimistic like state
   bool _isLikedLocally = false;
   int _likeCountLocally = 0;
+  int _commentCountLocally = 0;
 
   @override
   void initState() {
@@ -65,6 +64,23 @@ class _FeedCardState extends State<FeedCard>
 
     _isLikedLocally = widget.item.likedByMe;
     _likeCountLocally = widget.item.likeCount;
+    _commentCountLocally = widget.item.commentCount;
+  }
+
+  @override
+  void didUpdateWidget(FeedCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Sync khi cùng bài nhưng likeCount/likedByMe thay đổi từ provider
+    // (pull-to-refresh, realtime update, hoặc rebuild sau toggleLike)
+    if (oldWidget.item.likeCount != widget.item.likeCount ||
+        oldWidget.item.likedByMe != widget.item.likedByMe ||
+        oldWidget.item.commentCount != widget.item.commentCount) {
+      setState(() {
+        _isLikedLocally = widget.item.likedByMe;
+        _likeCountLocally = widget.item.likeCount;
+        _commentCountLocally = widget.item.commentCount;
+      });
+    }
   }
 
   @override
@@ -77,12 +93,18 @@ class _FeedCardState extends State<FeedCard>
 
   void _handleLike() {
     if (widget.currentUserId == null) return;
+    final bool wasLiked = _isLikedLocally;
     setState(() {
-      _isLikedLocally = !_isLikedLocally;
+      _isLikedLocally = !wasLiked;
       _likeCountLocally += _isLikedLocally ? 1 : -1;
     });
     AppSoundService.play(_isLikedLocally ? AppSound.postLiked : AppSound.postUnliked);
-    // context.read<FeedProvider>().toggleLike(widget.item.id, widget.currentUserId!, _isLikedLocally);
+    HapticFeedback.lightImpact();
+    context.read<FeedProvider>().toggleLike(
+          widget.item.id,
+          widget.currentUserId!,
+          wasLiked,
+        );
   }
 
   void _doubleTapLike() {
@@ -123,21 +145,52 @@ class _FeedCardState extends State<FeedCard>
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
       decoration: BoxDecoration(
-        color: ModernTheme.surface(context),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: ModernTheme.cardShadow,
+        color: ModernTheme.surfaceD2,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: widget.isDark
-              ? Colors.white.withValues(alpha: 0.05)
-              : const Color(0xFFEDF0F4),
+          color: Colors.white.withValues(alpha: 0.1),
+          width: 0.8,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.2),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          )
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildHeader(item),
+          if ((item.feedImageUrl?.isNotEmpty == true) ||
+              (item.imageUrl?.isNotEmpty == true))
+            Stack(
+              children: [
+                _buildImage(item),
+                // Top Gradient Protector
+                Positioned(
+                  top: 0, left: 0, right: 0,
+                  child: Container(
+                    height: 80,
+                    decoration: BoxDecoration(
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.8),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                _buildHeader(item, showOnImage: true),
+              ],
+            )
+          else
+            _buildHeader(item, showOnImage: false),
           if (item.content?.isNotEmpty == true) _buildContent(item),
-          if (item.imageUrl != null) _buildImage(item),
           _buildActionBar(),
           if (_showComments) _buildCommentsSection(),
         ],
@@ -147,53 +200,58 @@ class _FeedCardState extends State<FeedCard>
 
   // ── Header ────────────────────────────────────────────────────
 
-  Widget _buildHeader(FeedItem item) {
+  Widget _buildHeader(FeedItem item, {required bool showOnImage}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       child: Row(children: [
-        Consumer<AuthProvider>(
-          builder: (context, auth, _) {
-            // ✅ Avatar sync: ?v=timestamp để bust cache khi avatar đổi
-            final raw = item.authorPhotoUrl;
-            final photoUrl = raw != null && raw.isNotEmpty
-                ? '$raw${raw.contains('?') ? '&' : '?'}v=${auth.avatarVersion}'
-                : '';
-            return GestureDetector(
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => PlayerProfileScreen(playerId: item.userId),
-                ),
-              ),
-              child: CircleAvatar(
-                radius: 21,
-                backgroundImage: photoUrl.isNotEmpty
-                    ? CachedNetworkImageProvider(photoUrl)
-                    : null,
-                backgroundColor: ModernTheme.brand.withValues(alpha: 0.15),
-                child: photoUrl.isEmpty
-                    ? Text(
-                        item.authorName.isNotEmpty
-                            ? item.authorName[0].toUpperCase()
-                            : '?',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: ModernTheme.brand),
-                      )
-                    : null,
-              ),
-            );
-          },
+        GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PlayerProfileScreen(playerId: item.userId),
+            ),
+          ),
+          child: CircleAvatar(
+            radius: 21,
+            backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.18),
+            backgroundImage: (item.authorPhotoUrl?.isNotEmpty == true)
+                ? NetworkImage(item.authorPhotoUrl!)
+                : null,
+            child: (item.authorPhotoUrl?.isNotEmpty != true)
+                ? Text(
+                    item.authorName.isNotEmpty
+                        ? item.authorName[0].toUpperCase()
+                        : '?',
+                    style: const TextStyle(
+                      color: ModernTheme.accentGreen,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  )
+                : null,
+          ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(item.authorName,
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(_timeAgo(item.createdAt),
-                  style: const TextStyle(color: Colors.grey, fontSize: 12)),
+              Text(
+                item.authorName,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  shadows: showOnImage ? [const Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1))] : null,
+                ),
+              ),
+              Text(
+                _timeAgo(item.createdAt),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.7),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
         ),
@@ -204,17 +262,29 @@ class _FeedCardState extends State<FeedCard>
   // ── Content ───────────────────────────────────────────────────
 
   Widget _buildContent(FeedItem item) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-        child: Text(item.content!,
-            style: const TextStyle(fontSize: 15, height: 1.45)),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        child: Text(
+          item.content!,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+            height: 1.45,
+          ),
+        ),
       );
 
   // ── Image ─────────────────────────────────────────────────────
 
   Widget _buildImage(FeedItem item) {
-    // ✅ Avatar post: bust cache với timestamp
-    final imgUrl =
-        '${item.imageUrl!}${item.imageUrl!.contains('?') ? '&' : '?'}v=${DateTime.now().millisecondsSinceEpoch}';
+    // Ưu tiên feedImageUrl (cột mới), fallback sang imageUrl (cột cũ)
+    final String? imageUrl = (item.feedImageUrl?.isNotEmpty == true)
+        ? item.feedImageUrl
+        : (item.imageUrl?.isNotEmpty == true)
+            ? item.imageUrl
+            : null;
+
+    if (imageUrl == null) return const SizedBox.shrink();
 
     return GestureDetector(
       onDoubleTap: _doubleTapLike,
@@ -230,60 +300,30 @@ class _FeedCardState extends State<FeedCard>
         }
       },
       child: Stack(alignment: Alignment.center, children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: item.postType == 'avatar_updated'
-              ? Center(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                          color: ModernTheme.accentGreen.withValues(alpha: 0.3),
-                          width: 3),
-                    ),
-                    child: CircleAvatar(
-                      radius: 100,
-                      backgroundImage: CachedNetworkImageProvider(imgUrl),
-                      backgroundColor: Colors.grey[200],
-                    ),
-                  ),
-                )
-              : ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: CachedNetworkImage(
-                    imageUrl: imgUrl,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      height: 200,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const SkeletonBox(
-                          width: double.infinity, height: 200, borderRadius: 12),
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      height: 180,
-                      decoration: BoxDecoration(
-                        color: Colors.grey[100],
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.image_not_supported_outlined,
-                                color: Colors.grey.shade400, size: 40),
-                            const SizedBox(height: 8),
-                            Text('Không thể tải ảnh',
-                                style: TextStyle(
-                                    color: Colors.grey.shade500,
-                                    fontSize: 13)),
-                          ]),
-                    ),
-                  ),
-                ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Image.network(
+            imageUrl,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => Container(
+              height: 200,
+              color: Colors.grey.shade200,
+              alignment: Alignment.center,
+              child: const Icon(Icons.broken_image_outlined, color: Colors.grey),
+            ),
+            loadingBuilder: (_, child, progress) {
+              if (progress == null) return child;
+              return Container(
+                height: 200,
+                color: Colors.grey.shade100,
+                alignment: Alignment.center,
+                child: const CircularProgressIndicator(strokeWidth: 2),
+              );
+            },
+          ),
         ),
-        // Double-tap heart overlay
         if (_showHeart)
           ScaleTransition(
             scale: _heartAnim,
@@ -316,7 +356,7 @@ class _FeedCardState extends State<FeedCard>
         // Comment button
         _ActionBtn(
           icon: Icons.chat_bubble_outline_rounded,
-          count: widget.item.commentCount,
+          count: _commentCountLocally,
           label: l.labelComment,
           activeColor: ModernTheme.brand,
           active: _showComments,

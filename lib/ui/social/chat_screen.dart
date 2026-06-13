@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../core/services/app_sound_service.dart';
@@ -145,11 +145,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = _ctrl.text.trim();
     if (text.isEmpty || _sending) return;
     final myId = context.read<AuthProvider>().user?.id;
+    final messagesProvider = context.read<MessagesProvider>();
     if (myId == null) return;
     _ctrl.clear();
     setState(() => _sending = true);
     AppSoundService.play(AppSound.messageSent);
-    await context.read<MessagesProvider>().sendMessage(
+    await messagesProvider.sendMessage(
       senderId: myId, receiverId: widget.friendId, text: text,
     );
     if (mounted) {
@@ -161,6 +162,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _sendImage() async {
     try {
+      final authProvider = context.read<AuthProvider>();
+      final messagesProvider = context.read<MessagesProvider>();
       final file = await ImagePicker()
           .pickImage(source: ImageSource.gallery, imageQuality: 75);
       if (file == null) return;
@@ -174,7 +177,7 @@ class _ChatScreenState extends State<ChatScreen> {
         mimeType = file.mimeType!;
         ext = mimeType.split('/').last == 'jpeg' ? 'jpg' : mimeType.split('/').last;
       }
-      final myId = context.read<AuthProvider>().user?.id ?? 'anon';
+      final myId = authProvider.user?.id ?? 'anon';
       final path = 'chat/$myId/${DateTime.now().millisecondsSinceEpoch}.$ext';
       await Supabase.instance.client.storage.from('post-images').uploadBinary(
         path, bytes,
@@ -183,9 +186,9 @@ class _ChatScreenState extends State<ChatScreen> {
       final url = Supabase.instance.client.storage
           .from('post-images').getPublicUrl(path);
       if (mounted) {
-        final mid = context.read<AuthProvider>().user?.id;
+        final mid = authProvider.user?.id;
         if (mid != null) {
-          await context.read<MessagesProvider>().sendMessage(
+          await messagesProvider.sendMessage(
             senderId: mid, receiverId: widget.friendId, text: '📷 [image]$url',
           );
           if (mounted) {
@@ -199,7 +202,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Network error. Please try again.'),
+            content: const Text('Lỗi kết nối. Vui lòng thử lại.'),
             backgroundColor: Colors.red,
           ),
         );
@@ -334,7 +337,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   borderRadius: BorderRadius.circular(2))),
           ListTile(
             leading: const Icon(Icons.copy_rounded, color: Colors.blue),
-            title: const Text('Copy'),
+            title: const Text('Sao chép'),
             onTap: () {
               final text = msg.message.startsWith('📷 [image]')
                   ? msg.message.replaceFirst('📷 [image]', '')
@@ -342,7 +345,7 @@ class _ChatScreenState extends State<ChatScreen> {
               Clipboard.setData(ClipboardData(text: text));
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Copied!'),
+                  const SnackBar(content: Text('Đã sao chép!'),
                       duration: Duration(seconds: 1),
                       behavior: SnackBarBehavior.floating));
             },
@@ -354,18 +357,18 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () async {
                 Navigator.pop(ctx);
                 try {
+                  final messagesProvider = context.read<MessagesProvider>();
                   await Supabase.instance.client
                       .from('messages').delete().eq('id', msg.id);
                   if (myId != null && ctx.mounted) {
-                    await context.read<MessagesProvider>()
-                        .loadConversation(myId, widget.friendId);
+                    await messagesProvider.loadConversation(myId, widget.friendId);
                   }
                 } catch (e, stack) {
                   debugPrint("ERROR: $e");
                   debugPrint(stack.toString());
                   if (ctx.mounted) {
                     ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(content: Text('Network error. Please try again.')),
+                      const SnackBar(content: Text('Lỗi kết nối. Vui lòng thử lại.')),
                     );
                   }
                 }
@@ -420,7 +423,7 @@ class _ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                 backgroundImage: photoUrl != null ? NetworkImage(photoUrl!) : null,
                 backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
                 child: photoUrl == null
-                    ? Text(name[0].toUpperCase(),
+                    ? Text((name.isNotEmpty ? name[0].toUpperCase() : "?"),
                         style: const TextStyle(
                             color: ModernTheme.accentGreen,
                             fontWeight: FontWeight.w700,
@@ -479,11 +482,11 @@ class _EmptyChat extends StatelessWidget {
                 color: Colors.white, size: 36),
           ),
           const SizedBox(height: 16),
-          Text('Say hi to $name!',
+          Text('Gửi lời chào đến $name!',
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17,
                   color: ModernTheme.text(context))),
           const SizedBox(height: 6),
-          Text('Start the conversation',
+          Text('Bắt đầu cuộc trò chuyện',
               style: TextStyle(color: ModernTheme.textGray(context), fontSize: 14)),
         ]),
       );
@@ -596,10 +599,11 @@ class _ImageBubble extends StatelessWidget {
           bottomRight: Radius.circular(isMe ? 4 : 18),
         ),
         child: Stack(children: [
-          Image.network(url, width: 220, height: 180, fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                width: 220, height: 60, color: Colors.grey.shade200,
-                child: const Icon(Icons.broken_image_outlined, color: Colors.grey))),
+          Container(
+            width: 220,
+            height: 180,
+            color: Colors.grey.shade300,
+          ),
           Positioned(bottom: 6, right: 8,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

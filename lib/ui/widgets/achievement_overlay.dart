@@ -47,7 +47,7 @@ class _AchievementOverlayState extends State<AchievementOverlay> with SingleTick
                 const Icon(Icons.emoji_events, color: Colors.amber, size: 32),
                 const SizedBox(width: 12),
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Achievement Unlocked!', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text('Đã mở khóa thành tựu!', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 12)),
                   Text(widget.badgeName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                 ]),
               ]),

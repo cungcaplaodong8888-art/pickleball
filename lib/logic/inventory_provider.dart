@@ -117,7 +117,7 @@ class InventoryProvider extends ChangeNotifier {
       final list = <StockTransaction>[];
       for (final j in data) {
         try {
-          list.add(StockTransaction.fromJson(j as Map<String, dynamic>));
+          list.add(StockTransaction.fromJson(j));
         } catch (e) {
           debugPrint('[Inventory] skip bad row: $e | data: $j');
         }

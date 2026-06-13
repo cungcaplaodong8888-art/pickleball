@@ -17,7 +17,8 @@ class CommentsProvider extends ChangeNotifier {
   // Requirement: Fix logic đếm bình luận (Total Count)
   int countFor(String postId) => _flatComments[postId]?.length ?? 0;
 
-  Future<T> _withRetry<T>(Future<T> Function() action, {int maxRetries = 2, String? context}) async {
+  Future<T> _withRetry<T>(Future<T> Function() action,
+      {int maxRetries = 2, String? context}) async {
     int attempts = 0;
     while (attempts <= maxRetries) {
       try {
@@ -29,7 +30,8 @@ class CommentsProvider extends ChangeNotifier {
           rethrow;
         }
         final delay = Duration(milliseconds: 500 * attempts);
-        debugPrint('[Comments] $context retry $attempts/$maxRetries after ${delay.inMilliseconds}ms due to: $e');
+        debugPrint(
+            '[Comments] $context retry $attempts/$maxRetries after ${delay.inMilliseconds}ms due to: $e');
         await Future.delayed(delay);
       }
     }
@@ -40,7 +42,7 @@ class CommentsProvider extends ChangeNotifier {
     _loading[postId] = true;
     _errors[postId] = null;
     notifyListeners();
-    
+
     final myId = _supabase.auth.currentUser?.id;
 
     try {
@@ -48,12 +50,14 @@ class CommentsProvider extends ChangeNotifier {
         // 1. Fetch comments
         final data = await _supabase
             .from('post_comments')
-            .select('*, profiles(display_name, avatar_url), comment_likes(count)')
+            .select(
+                '*, profiles(display_name, avatar_url), comment_likes(count)')
             .eq('post_id', postId)
             .order('created_at', ascending: true);
-        
-        final List<Map<String, dynamic>> rows = List<Map<String, dynamic>>.from(data);
-        
+
+        final List<Map<String, dynamic>> rows =
+            List<Map<String, dynamic>>.from(data);
+
         // 2. Fetch my likes
         Set<String> myLikedIds = {};
         if (myId != null) {
@@ -61,14 +65,17 @@ class CommentsProvider extends ChangeNotifier {
               .from('comment_likes')
               .select('comment_id')
               .eq('user_id', myId);
-          myLikedIds = (likeData as List).map((l) => l['comment_id'].toString()).toSet();
+          myLikedIds =
+              (likeData as List).map((l) => l['comment_id'].toString()).toSet();
         }
 
         final flatList = rows.map((j) {
           final commentId = j['id'].toString();
           final counts = j['comment_likes'] as List?;
-          final count = (counts != null && counts.isNotEmpty) ? counts[0]['count'] as int : 0;
-          
+          final count = (counts != null && counts.isNotEmpty)
+              ? counts[0]['count'] as int
+              : 0;
+
           return PostComment.fromJson({
             ...j,
             'like_count': count,
@@ -89,7 +96,9 @@ class CommentsProvider extends ChangeNotifier {
 
   /// Organizes flat list into a recursive tree structure
   List<PostComment> _buildTree(List<PostComment> flat) {
-    final Map<String, PostComment> map = {for (var c in flat) c.id: c.copyWith(replies: [])};
+    final Map<String, PostComment> map = {
+      for (var c in flat) c.id: c.copyWith(replies: [])
+    };
     final List<PostComment> roots = [];
 
     for (var c in flat) {
@@ -127,14 +136,14 @@ class CommentsProvider extends ChangeNotifier {
           })
           .select('*, profiles(display_name, avatar_url)')
           .single();
-      
+
       final comment = PostComment.fromJson(data);
-      
+
       // Update local state immediately
       final allFlat = [...(_flatComments[postId] ?? <PostComment>[]), comment];
       _flatComments[postId] = allFlat;
       _comments[postId] = _buildTree(allFlat);
-      
+
       notifyListeners();
       return comment;
     } catch (e, stack) {
@@ -152,10 +161,15 @@ class CommentsProvider extends ChangeNotifier {
     final originalLikeCount = comment.likeCount;
 
     // Optimistic UI
-    _updateCommentLocally(postId, comment.id, (c) => c.copyWith(
-      isLiked: !originalIsLiked,
-      likeCount: originalIsLiked ? originalLikeCount - 1 : originalLikeCount + 1,
-    ));
+    _updateCommentLocally(
+        postId,
+        comment.id,
+        (c) => c.copyWith(
+              isLiked: !originalIsLiked,
+              likeCount: originalIsLiked
+                  ? originalLikeCount - 1
+                  : originalLikeCount + 1,
+            ));
 
     try {
       if (originalIsLiked) {
@@ -167,15 +181,18 @@ class CommentsProvider extends ChangeNotifier {
         await _supabase
             .from('comment_likes')
             .insert({'comment_id': comment.id, 'user_id': myId});
-        
+
         // Notify owner if not self
         if (comment.userId != myId) {
-          final myName = _supabase.auth.currentUser?.userMetadata?['display_name'] ?? 'Ai đó';
+          final myName =
+              _supabase.auth.currentUser?.userMetadata?['display_name'] ??
+                  'Ai đó';
           await _supabase.from('notifications').insert({
             'user_id': comment.userId,
             'type': 'new_comment_like',
             'title': '❤️ Lượt thích mới',
-            'message': '$myName đã thích bình luận của bạn: "${comment.content.length > 30 ? comment.content.substring(0, 30) + "..." : comment.content}"',
+            'message':
+                '$myName đã thích bình luận của bạn: "${comment.content.length > 30 ? "${comment.content.substring(0, 30)}..." : comment.content}"',
             'read': false,
           });
         }
@@ -183,23 +200,27 @@ class CommentsProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('[Comments] toggleLike error: $e');
       // Rollback on error
-      _updateCommentLocally(postId, comment.id, (c) => c.copyWith(
-        isLiked: originalIsLiked,
-        likeCount: originalLikeCount,
-      ));
+      _updateCommentLocally(
+          postId,
+          comment.id,
+          (c) => c.copyWith(
+                isLiked: originalIsLiked,
+                likeCount: originalLikeCount,
+              ));
       rethrow;
     }
   }
 
-  void _updateCommentLocally(String postId, String commentId, PostComment Function(PostComment) updater) {
+  void _updateCommentLocally(String postId, String commentId,
+      PostComment Function(PostComment) updater) {
     if (!_flatComments.containsKey(postId)) return;
-    
+
     final index = _flatComments[postId]!.indexWhere((c) => c.id == commentId);
     if (index != -1) {
       final oldComment = _flatComments[postId]![index];
       final newComment = updater(oldComment);
       _flatComments[postId]![index] = newComment;
-      
+
       // Also update in the recursive tree (easier to just rebuild for consistency)
       _comments[postId] = _buildTree(_flatComments[postId]!);
       notifyListeners();
@@ -233,6 +254,7 @@ class CommentsProvider extends ChangeNotifier {
         find(child.id);
       }
     }
+
     find(parentId);
     return ids;
   }
@@ -242,7 +264,7 @@ class CommentsProvider extends ChangeNotifier {
 
   void subscribeToPost(String postId) {
     if (_channel != null) unsubscribe();
-    
+
     _channel = _supabase
         .channel('comments:$postId')
         .onPostgresChanges(
@@ -259,7 +281,9 @@ class CommentsProvider extends ChangeNotifier {
             if (newId == null) return;
 
             // Avoid duplicates
-            if (_flatComments[postId]?.any((c) => c.id == newId) ?? false) return;
+            if (_flatComments[postId]?.any((c) => c.id == newId) ?? false) {
+              return;
+            }
 
             try {
               final comment = await _withRetry(() async {
@@ -272,8 +296,12 @@ class CommentsProvider extends ChangeNotifier {
               }, context: 'Realtime fetch');
 
               // Final check after async
-              if (!(_flatComments[postId]?.any((c) => c.id == comment.id) ?? false)) {
-                final allFlat = [...(_flatComments[postId] ?? <PostComment>[]), comment];
+              if (!(_flatComments[postId]?.any((c) => c.id == comment.id) ??
+                  false)) {
+                final allFlat = [
+                  ...(_flatComments[postId] ?? <PostComment>[]),
+                  comment
+                ];
                 _flatComments[postId] = allFlat;
                 _comments[postId] = _buildTree(allFlat);
                 notifyListeners();

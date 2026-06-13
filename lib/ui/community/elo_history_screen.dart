@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../core/theme/modern_theme.dart';
 import '../../core/rank_system.dart';
+import '../../core/services/table_availability.dart';
 
 // ── Model ─────────────────────────────────────────────────────────
 class EloHistoryEntry {
@@ -56,14 +57,22 @@ class _EloHistoryScreenState extends State<EloHistoryScreen> {
           .single();
       _currentElo = (profile['elo_rating'] as int?) ?? 1000;
 
-      final played = await _supabase
-          .from('match_players')
-          .select(
-              'match_id, matches!inner(id, status, created_at, match_time, match_results(winner_id, team_a_score, team_b_score, created_at))')
-          .eq('user_id', widget.userId)
-          .eq('matches.status', 'completed')
-          .order('matches.created_at', ascending: false)
-          .limit(20);
+      dynamic played = const [];
+      if (!TableAvailability.isDisabled('match_players')) {
+        try {
+          played = await _supabase
+              .from('match_players')
+              .select(
+                  'match_id, matches!inner(id, status, created_at, match_time, match_results(winner_id, team_a_score, team_b_score, created_at))')
+              .eq('user_id', widget.userId)
+              .eq('matches.status', 'completed')
+              .order('matches.created_at', ascending: false)
+              .limit(20);
+        } catch (e) {
+          TableAvailability.markMissingIfNeeded(e, 'match_players');
+          played = const [];
+        }
+      }
 
       final List<EloHistoryEntry> entries = [];
       int runningElo = _currentElo;

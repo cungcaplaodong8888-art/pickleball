@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../core/theme/modern_theme.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -21,26 +20,26 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     _Page(
       icon: Icons.sports_tennis_rounded,
       gradient: [Color(0xFF10D876), Color(0xFF06B6D4)],
-      title: 'Find Courts Nearby',
-      subtitle: 'Discover and navigate to pickleball courts in your area with interactive maps.',
+      title: 'Tìm sân gần bạn',
+      subtitle: 'Khám phá và dẫn đường tới các sân pickleball trong khu vực với bản đồ tương tác.',
     ),
     _Page(
       icon: Icons.people_rounded,
       gradient: [Color(0xFF3B82F6), Color(0xFF8B5CF6)],
-      title: 'Play & Compete',
-      subtitle: 'Create matches, join games, and compete against other players to climb the rankings.',
+      title: 'Chơi & Thi đấu',
+      subtitle: 'Tạo trận, tham gia các trò chơi và thi đấu với những người chơi khác để thăng hạng.',
     ),
     _Page(
       icon: Icons.emoji_events_rounded,
       gradient: [Color(0xFFFFD700), Color(0xFFF97316)],
-      title: 'Track Your ELO',
-      subtitle: 'Every match updates your ELO rating. Rise through Bronze, Silver, Gold to Diamond.',
+      title: 'Theo dõi ELO',
+      subtitle: 'Mỗi trận đấu sẽ cập nhật chỉ số ELO của bạn. Vươn lên từ Đồng, Bạc, Vàng đến Kim cương.',
     ),
     _Page(
       icon: Icons.chat_bubble_rounded,
       gradient: [Color(0xFFEC4899), Color(0xFFF97316)],
-      title: 'Build Community',
-      subtitle: 'Connect with friends, share moments on the feed, and chat with your teammates.',
+      title: 'Xây dựng cộng đồng',
+      subtitle: 'Kết nối với bạn bè, chia sẻ khoảnh khắc trên bảng tin và trò chuyện với đồng đội.',
     ),
   ];
 
@@ -56,7 +55,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   void dispose() {
-    for (final c in _animCtrls) c.dispose();
+    for (final c in _animCtrls) {
+      c.dispose();
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -72,9 +73,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Future<void> _finish() async {
+    final router = GoRouter.of(context);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('onboarding_seen', true);
-    if (mounted) context.go('/login');
+    if (!mounted) return;
+    router.go('/login');
   }
 
   @override
@@ -103,7 +106,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 const Spacer(),
                 TextButton(
                   onPressed: _finish,
-                  child: const Text('Skip',
+                  child: const Text('Bỏ qua',
                       style: TextStyle(color: Colors.white60, fontSize: 14)),
                 ),
               ]),
@@ -206,7 +209,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                               borderRadius: BorderRadius.circular(16))),
                       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text(
-                          _current == _pages.length - 1 ? 'Get Started' : 'Continue',
+                          _current == _pages.length - 1 ? 'Bắt đầu ngay' : 'Tiếp tục',
                           style: const TextStyle(
                               color: Colors.white, fontSize: 16,
                               fontWeight: FontWeight.w700),

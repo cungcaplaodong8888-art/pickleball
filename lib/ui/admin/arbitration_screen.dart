@@ -139,7 +139,7 @@ class _DisputeCard extends StatelessWidget {
                     color: Colors.red.shade100,
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Text('DISPUTED', 
+                  child: const Text('TRANH CHẤP', 
                       style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 10)),
                 ),
                 const Spacer(),
@@ -259,13 +259,15 @@ class _DisputeCard extends StatelessWidget {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: ModernTheme.accentGreen),
             onPressed: () async {
+              final matchProvider = context.read<MatchProvider>();
+              final authProvider = context.read<AuthProvider>();
               final a = int.tryParse(scoreACtrl.text);
               final b = int.tryParse(scoreBCtrl.text);
               if (a == null || b == null) return;
               
-              final ok = await context.read<MatchProvider>().resolveDispute(
+              final ok = await matchProvider.resolveDispute(
                 matchId: matchId,
-                resolverId: context.read<AuthProvider>().user?.id ?? '',
+                resolverId: authProvider.user?.id ?? '',
                 scoreA: [a],
                 scoreB: [b],
                 setsPlayed: 1,

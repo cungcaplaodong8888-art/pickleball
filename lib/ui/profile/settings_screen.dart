@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/services/app_sound_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:pickleball_app/l10n/app_localizations.dart';
 import '../../core/theme/modern_theme.dart';
 import '../../logic/auth_provider.dart';
 import '../../logic/user_provider.dart';
@@ -135,7 +135,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Text('${user.wins}',
                             style: const TextStyle(color: ModernTheme.brand,
                                 fontWeight: FontWeight.w800, fontSize: 18)),
-                        const Text('wins', style: TextStyle(
+                        const Text('trận thắng', style: TextStyle(
                             color: Colors.white54, fontSize: 10)),
                       ]),
                     ),
@@ -354,7 +354,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: () async {
               Navigator.pop(ctx);
               try {
-                await context.read<AuthProvider>().signOut();
+                final authProvider = context.read<AuthProvider>();
+                await authProvider.signOut();
               } catch (e) {
                 debugPrint('delete: $e');
               }
@@ -426,47 +427,9 @@ class _UserTile extends StatelessWidget {
       );
 }
 
-void _showAbout(BuildContext context) {
-  showAboutDialog(
-    context: context,
-    applicationName: 'Pickleball Pro',
-    applicationVersion: '1.0.0',
-    applicationIcon: Container(
-      width: 48, height: 48,
-      decoration: BoxDecoration(
-          gradient: ModernTheme.primaryGradient,
-          borderRadius: BorderRadius.circular(12)),
-      child: const Icon(Icons.sports_tennis, color: Colors.white, size: 26)),
-    children: const [
-      Text('Connect with players, find courts, and compete\nin your local pickleball community.'),
-    ],
-  );
-}
 
-class _InfoTile extends StatelessWidget {
-  final IconData icon; final String label; final String? subtitle;
-  final VoidCallback onTap;
-  const _InfoTile(this.icon, this.label, this.subtitle, this.onTap);
-  @override
-  Widget build(BuildContext context) => ListTile(
-        leading: Container(
-          width: 36, height: 36,
-          decoration: BoxDecoration(
-            color: ModernTheme.brand.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: ModernTheme.brand, size: 18),
-        ),
-        title: Text(label, style: const TextStyle(fontSize: 14,
-            fontWeight: FontWeight.w500)),
-        subtitle: subtitle != null ? Text(subtitle!,
-            style: const TextStyle(fontSize: 12)) : null,
-        trailing: const Icon(Icons.chevron_right, color: Colors.grey, size: 18),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-        onTap: onTap,
-        dense: true,
-      );
-}
+
+
 
 class _SwitchTile extends StatelessWidget {
   final IconData icon;

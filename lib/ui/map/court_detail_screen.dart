@@ -6,11 +6,26 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/modern_theme.dart';
+import '../../core/services/table_availability.dart';
+import '../../core/utils/ui_utils.dart';
 import '../../data/models/court_model.dart';
+import '../widgets/court_metadata_widgets.dart';
 
 import '../../data/models/match_model.dart';
 import '../../logic/auth_provider.dart';
 import '../../logic/match_provider.dart';
+import '../booking/booking_detail_screen.dart';
+import '../booking/court_booking_screen.dart';
+import 'directions_screen.dart';
+
+String _safeCourtDetailText(String? raw, {String fallback = ''}) {
+  final text = sanitizeText(raw).trim();
+  if (text.isEmpty) return fallback;
+  if (text.contains('Ã') || text.contains('Ä') || text.contains('�')) {
+    return fallback;
+  }
+  return text;
+}
 
 // ─── Data classes ────────────────────────────────────────────────────────────
 
@@ -45,6 +60,15 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
   double _avgRating = 0;
   int _reviewCount = 0;
 
+  String _safeUiText(String? raw, {String fallback = ''}) {
+    final text = sanitizeText(raw).trim();
+    if (text.isEmpty) return fallback;
+    if (text.contains('Ã') || text.contains('Ä') || text.contains('�')) {
+      return fallback;
+    }
+    return text;
+  }
+
   // ── Active booking detection ──────────────────────────────────────
   /// non-null = user has an active booking at this court
   Map<String, dynamic>? _activeBooking;
@@ -69,7 +93,8 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
     try {
       final data = await Supabase.instance.client
           .from('bookings')
-          .select('id, court_id, user_id, total_price, services_selected, status, created_at')
+          .select(
+              'id, court_id, user_id, total_price, services_selected, status, created_at')
           .eq('court_id', widget.court.id)
           .eq('user_id', userId)
           .inFilter('status', ['confirmed', 'active', 'pending'])
@@ -106,9 +131,11 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
 
       // 2. Decode existing services list
       final existingServicesJson = row['services_selected'] as String?;
-      final existingServices = existingServicesJson != null && existingServicesJson.isNotEmpty
-          ? (jsonDecode(existingServicesJson) as List).cast<Map<String, dynamic>>()
-          : <Map<String, dynamic>>[];
+      final existingServices =
+          existingServicesJson != null && existingServicesJson.isNotEmpty
+              ? (jsonDecode(existingServicesJson) as List)
+                  .cast<Map<String, dynamic>>()
+              : <Map<String, dynamic>>[];
 
       // 3. Append new services
       final updatedServices = [
@@ -217,8 +244,8 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
       if (reviews.isEmpty) return;
       double total = 0;
       for (final r in reviews) {
-        final m =
-            RegExp(r'\[RATING:(\d)\]').firstMatch(r['content'] as String? ?? '');
+        final m = RegExp(r'\[RATING:(\d)\]')
+            .firstMatch(r['content'] as String? ?? '');
         if (m != null) total += int.parse(m.group(1)!);
       }
       if (mounted) {
@@ -234,14 +261,35 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
 
   Future<void> _loadMatches() async {
     try {
-      final data = await Supabase.instance.client
-          .from('matches')
-          .select(
-              '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id)')
-          .eq('court_id', widget.court.id)
-          .inFilter('status', ['open', 'full'])
-          .order('match_time', ascending: true)
-          .limit(10);
+      final includePlayers = !TableAvailability.isDisabled('match_players');
+      final select = includePlayers
+          ? '*, profiles!matches_host_id_fkey(display_name), courts(name), match_players(user_id)'
+          : '*, profiles!matches_host_id_fkey(display_name), courts(name)';
+
+      dynamic data;
+      try {
+        data = await Supabase.instance.client
+            .from('matches')
+            .select(select)
+            .eq('court_id', widget.court.id)
+            .inFilter('status', ['open', 'full'])
+            .order('match_time', ascending: true)
+            .limit(10);
+      } catch (e) {
+        if (includePlayers &&
+            TableAvailability.markMissingIfNeeded(e, 'match_players')) {
+          data = await Supabase.instance.client
+              .from('matches')
+              .select(
+                  '*, profiles!matches_host_id_fkey(display_name), courts(name)')
+              .eq('court_id', widget.court.id)
+              .inFilter('status', ['open', 'full'])
+              .order('match_time', ascending: true)
+              .limit(10);
+        } else {
+          rethrow;
+        }
+      }
       if (mounted) {
         setState(() {
           _courtMatches =
@@ -258,6 +306,11 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final hasActiveBooking = _activeBooking != null;
+    final safeCourtName =
+        _safeUiText(widget.court.name, fallback: 'Sân pickleball');
+    final safeAddress =
+        _safeUiText(widget.court.address, fallback: 'Chưa cập nhật');
+    final safeCity = _safeUiText(widget.court.city);
 
     return Scaffold(
       backgroundColor: ModernTheme.lightBg,
@@ -276,7 +329,7 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
               foregroundColor: Colors.white,
               flexibleSpace: FlexibleSpaceBar(
                 background: _CourtHeroImage(court: widget.court),
-                title: Text(widget.court.name,
+                title: Text(safeCourtName,
                     style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -307,8 +360,7 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                         const Icon(Icons.star_rounded,
                             color: Color(0xFFFFD700), size: 14),
                         const SizedBox(width: 4),
-                        Text(
-                            '${_avgRating.toStringAsFixed(1)} ($_reviewCount)',
+                        Text('${_avgRating.toStringAsFixed(1)} ($_reviewCount)',
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
@@ -317,16 +369,16 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                     ),
                   ),
                 IconButton(
-                  icon: const Icon(Icons.ios_share_rounded, color: Colors.white),
+                  icon:
+                      const Icon(Icons.ios_share_rounded, color: Colors.white),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(
                         text:
                             '${widget.court.name} — ${widget.court.address}'));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text('📋 Court info copied!'),
-                            duration: Duration(seconds: 2),
-                            behavior: SnackBarBehavior.floating));
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('📋 Court info copied!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating));
                   },
                 ),
               ],
@@ -340,21 +392,30 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                     children: [
                       // ── Location card ───────────────────────────────
                       _Card(children: [
-                        _InfoRow(Icons.location_on_outlined, 'Address',
-                            widget.court.address.isNotEmpty
-                                ? widget.court.address
-                                : 'N/A'),
-                        if (widget.court.city != null &&
-                            widget.court.city!.isNotEmpty) ...[
+                        _InfoRow(
+                            Icons.location_on_outlined,
+                            'Address',
+                            safeAddress.isNotEmpty ? safeAddress : 'N/A'),
+                        if (safeCity.isNotEmpty) ...[
                           const Divider(height: 1, indent: 44),
-                          _InfoRow(Icons.location_city_outlined, 'City',
-                              widget.court.city!),
+                          _InfoRow(
+                            Icons.location_city_outlined,
+                            'City',
+                            safeCity,
+                          ),
                         ],
                         const Divider(height: 1, indent: 44),
-                        _InfoRow(
-                            Icons.gps_fixed,
-                            'Coordinates',
+                        _InfoRow(Icons.gps_fixed, 'Coordinates',
                             '${widget.court.latitude.toStringAsFixed(5)}, ${widget.court.longitude.toStringAsFixed(5)}'),
+                        const Divider(height: 1, indent: 44),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                          child: CourtMetadataSection(
+                            court: widget.court,
+                            typeLabel: 'Loại sân',
+                            amenitiesLabel: 'Dịch vụ đi kèm',
+                          ),
+                        ),
                       ]),
                       const SizedBox(height: 14),
 
@@ -400,14 +461,26 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                                       onTap: () =>
                                           _showAddServicesSheet(context),
                                     )
-                                  // ── "Create Match" (default) ──────
-                                  : _ActionBtn(
-                                      icon: Icons.add_circle_outline,
-                                      label: 'Create Match',
-                                      color: Colors.blue,
-                                      onTap: () =>
-                                          _showCreateMatch(context, auth),
-                                    ),
+                                  // ── "Create Match" + "Đặt sân" ───
+                                  : Row(children: [
+                                      if (context.read<AuthProvider>().user?.role != 'player')
+                                        Expanded(child: _ActionBtn(
+                                          icon: Icons.add_circle_outline,
+                                          label: 'Tạo kèo',
+                                          color: Colors.blue,
+                                          onTap: () => _showCreateMatch(context, auth),
+                                        )),
+                                      if (context.read<AuthProvider>().user?.role != 'player')
+                                        const SizedBox(width: 8),
+                                      Expanded(child: _ActionBtn(
+                                        icon: Icons.event_available_rounded,
+                                        label: 'Đặt sân',
+                                        color: ModernTheme.accentGreen,
+                                        onTap: () => Navigator.push(context,
+                                          MaterialPageRoute(builder: (_) =>
+                                            CourtBookingScreen(court: widget.court))),
+                                      )),
+                                    ]),
                         ),
                       ]),
                       const SizedBox(height: 22),
@@ -453,12 +526,12 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                             const Text('No open matches at this court.',
                                 style: TextStyle(color: Colors.grey)),
                             const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _showCreateMatch(context, auth),
-                              icon: const Icon(Icons.add, size: 16),
-                              label: const Text('Create one now'),
-                            ),
+                            if (context.read<AuthProvider>().user?.role != 'player')
+                               TextButton.icon(
+                                 onPressed: () => _showCreateMatch(context, auth),
+                                 icon: const Icon(Icons.add, size: 16),
+                                 label: const Text('Create one now'),
+                               ),
                           ]),
                         )
                       else
@@ -468,19 +541,26 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
                               onJoin: () async {
                                 final userId = auth.user?.id;
                                 if (userId == null) return;
+                                
                                 final ok = await context
                                     .read<MatchProvider>()
                                     .joinMatch(m.id, userId);
+                                    
                                 if (context.mounted) {
+                                  final provider = context.read<MatchProvider>();
                                   ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                           content: Text(ok
-                                              ? '🎉 Joined!'
-                                              : 'Already joined or full.')));
-                                  if (ok) _loadMatches();
+                                              ? '🎉 Tham gia thành công!'
+                                              : (provider.error ?? 'Không thể tham gia.'))));
+                                  if (ok) {
+                                    _loadMatches();
+                                    provider.loadMyMatches(userId);
+                                  }
                                 }
                               },
                             )),
+
                       const SizedBox(height: 32),
                     ]),
               ),
@@ -492,20 +572,15 @@ class _CourtDetailScreenState extends State<CourtDetailScreen> {
   }
 
   Future<void> _openMaps() async {
-    final uri = Uri.parse(
-        'https://www.google.com/maps/dir/?api=1&destination=${widget.court.latitude},${widget.court.longitude}');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Could not open Maps.')));
-    }
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => DirectionsScreen(court: widget.court),
+    ));
   }
 
   void _showCreateMatch(BuildContext context, AuthProvider auth) {
     if (auth.user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Sign in to create a match.')));
+          const SnackBar(content: Text('Đăng nhập để tạo trận đấu.')));
       return;
     }
     showModalBottomSheet(
@@ -532,8 +607,8 @@ class _ActiveBookingBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.currency(
-        locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
+    final fmt =
+        NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
     final total = (booking['total_price'] as num?)?.toDouble() ?? 0.0;
     return Container(
       padding: const EdgeInsets.all(14),
@@ -552,7 +627,8 @@ class _ActiveBookingBanner extends StatelessWidget {
         ],
       ),
       child: Row(children: [
-        const Icon(Icons.event_available_rounded, color: Colors.white, size: 28),
+        const Icon(Icons.event_available_rounded,
+            color: Colors.white, size: 28),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -565,10 +641,31 @@ class _ActiveBookingBanner extends StatelessWidget {
                       fontSize: 13)),
               const SizedBox(height: 2),
               Text('Hoá đơn hiện tại: ${fmt.format(total)}',
-                  style: const TextStyle(
-                      color: Colors.white70, fontSize: 12)),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12)),
             ],
           ),
+        ),
+        const SizedBox(width: 10),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.white,
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.65)),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: () {
+            final id = booking['id']?.toString();
+            if (id == null || id.isEmpty) return;
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => BookingDetailScreen(sessionId: id),
+              ),
+            );
+          },
+          icon: const Icon(Icons.sports_tennis_rounded, size: 18),
+          label: const Text('Vào sân'),
         ),
       ]),
     );
@@ -640,8 +737,8 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.currency(
-        locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
+    final fmt =
+        NumberFormat.currency(locale: 'vi_VN', symbol: '₫', decimalDigits: 0);
 
     return Container(
       decoration: const BoxDecoration(
@@ -649,10 +746,7 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.fromLTRB(
-          20,
-          20,
-          20,
-          MediaQuery.of(context).viewInsets.bottom + 24),
+          20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -678,9 +772,11 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
                             color: ModernTheme.textPremiumDark)),
-                    Text(widget.court.name,
-                        style: const TextStyle(
-                            fontSize: 12, color: Colors.grey)),
+                    Text(
+                        _safeCourtDetailText(widget.court.name,
+                            fallback: 'Sân pickleball'),
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey)),
                   ]),
             ),
             IconButton(
@@ -735,8 +831,7 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.stars_rounded,
-                  size: 16, color: Colors.purple),
+              const Icon(Icons.stars_rounded, size: 16, color: Colors.purple),
               const SizedBox(width: 6),
               const Text(
                 'Mỗi đơn tích điểm đổi giờ chơi miễn phí!',
@@ -782,11 +877,13 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
                     value: s.selected,
                     activeColor: const Color(0xFFDAA520),
                     contentPadding: EdgeInsets.zero,
-                    onChanged: (_) =>
-                        setState(() => s.selected = !s.selected),
-                    title: Text(s.name,
+                    onChanged: (_) => setState(() => s.selected = !s.selected),
+                    title: Text(
+                        _safeCourtDetailText(s.name,
+                            fallback: 'Dịch vụ bổ sung'),
                         style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('${fmt.format(s.price)} / ${s.unit}',
+                    subtitle: Text(
+                        '${fmt.format(s.price)} / ${_safeCourtDetailText(s.unit, fallback: 'lượt')}',
                         style: const TextStyle(fontSize: 12)),
                     secondary: Container(
                       width: 36,
@@ -825,8 +922,8 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
                     color: Color(0xFFDAA520), size: 18),
                 const SizedBox(width: 8),
                 const Text('Thêm vào hoá đơn:',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13)),
+                    style:
+                        TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                 const Spacer(),
                 Text(
                   fmt.format(_selectedTotal),
@@ -870,8 +967,7 @@ class _AddServicesSheetState extends State<_AddServicesSheet> {
                   : _selectedServices.isEmpty
                       ? 'Chọn ít nhất 1 dịch vụ'
                       : 'Xác nhận Mua Thêm (${_selectedServices.length} dịch vụ)',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 15),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
             ),
           ),
         ],
@@ -918,9 +1014,9 @@ class _CreateMatchHereState extends State<_CreateMatchHere> {
             Row(children: [
               const Icon(Icons.location_on, size: 14, color: Colors.grey),
               const SizedBox(width: 4),
-              Text(widget.court.name,
-                  style:
-                      const TextStyle(color: Colors.grey, fontSize: 13)),
+              Text(_safeCourtDetailText(widget.court.name,
+                      fallback: 'Sân pickleball'),
+                  style: const TextStyle(color: Colors.grey, fontSize: 13)),
             ]),
             const SizedBox(height: 20),
             InkWell(
@@ -929,15 +1025,13 @@ class _CreateMatchHereState extends State<_CreateMatchHere> {
                     context: context,
                     initialDate: _dt,
                     firstDate: DateTime.now(),
-                    lastDate:
-                        DateTime.now().add(const Duration(days: 30)));
+                    lastDate: DateTime.now().add(const Duration(days: 30)));
                 if (d == null || !mounted) return;
                 final t = await showTimePicker(
-                    context: context,
-                    initialTime: TimeOfDay.fromDateTime(_dt));
+                    context: context, initialTime: TimeOfDay.fromDateTime(_dt));
                 if (t == null) return;
-                setState(() => _dt = DateTime(
-                    d.year, d.month, d.day, t.hour, t.minute));
+                setState(() =>
+                    _dt = DateTime(d.year, d.month, d.day, t.hour, t.minute));
               },
               child: Container(
                 padding: const EdgeInsets.all(14),
@@ -950,8 +1044,7 @@ class _CreateMatchHereState extends State<_CreateMatchHere> {
                       color: ModernTheme.accentGreen, size: 18),
                   const SizedBox(width: 10),
                   Text(fmt.format(_dt),
-                      style:
-                          const TextStyle(fontWeight: FontWeight.w500)),
+                      style: const TextStyle(fontWeight: FontWeight.w500)),
                 ]),
               ),
             ),
@@ -1011,15 +1104,13 @@ class _MatchCard extends StatelessWidget {
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
         boxShadow: [
-          BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04), blurRadius: 6)
+          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 6)
         ],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
               color: match.isOpen
                   ? ModernTheme.accentGreen.withValues(alpha: 0.12)
@@ -1037,16 +1128,17 @@ class _MatchCard extends StatelessWidget {
           const Spacer(),
           const Icon(Icons.people_outline, size: 14, color: Colors.grey),
           const SizedBox(width: 4),
-          Text('${match.playerCount}/4',
+          Text('${match.playerCount}/${match.capacity}',
               style: const TextStyle(color: Colors.grey, fontSize: 12)),
+
         ]),
         const SizedBox(height: 8),
         Row(children: [
           const Icon(Icons.person, size: 14, color: ModernTheme.accentGreen),
           const SizedBox(width: 4),
-          Text('Host: ${match.hostName ?? "?"}',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 13)),
+          Text('Host: ${_safeCourtDetailText(match.hostName, fallback: "?")}',
+              style:
+                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
         ]),
         if (match.matchTime != null) ...[
           const SizedBox(height: 4),
@@ -1054,8 +1146,7 @@ class _MatchCard extends StatelessWidget {
             const Icon(Icons.schedule, size: 14, color: Colors.grey),
             const SizedBox(width: 4),
             Text(fmt.format(match.matchTime!),
-                style:
-                    const TextStyle(color: Colors.grey, fontSize: 12)),
+                style: const TextStyle(color: Colors.grey, fontSize: 12)),
           ]),
         ],
         const SizedBox(height: 8),
@@ -1085,19 +1176,26 @@ class _MatchCard extends StatelessWidget {
                     fontWeight: FontWeight.bold,
                     fontSize: 13)),
           ])
-        else if (match.isOpen &&
-            currentUserId != null &&
-            currentUserId != match.hostId)
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onJoin,
-              style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(0, 36)),
-              child: const Text('Join Match',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ),
+        else if (currentUserId != null && currentUserId != match.hostId)
+          Builder(builder: (ctx) {
+            final (canJoin, reason) = ctx.watch<MatchProvider>().canJoinMatch(
+              match,
+              playerElo: ctx.watch<AuthProvider>().user?.eloRating,
+              userId: currentUserId,
+            );
+            return SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: canJoin ? onJoin : null,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  backgroundColor: canJoin ? null : Colors.grey.shade300,
+                ),
+                child: Text(canJoin ? 'Join Match' : reason,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            );
+          }),
       ]),
     );
   }
@@ -1137,8 +1235,7 @@ class _InfoRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(label,
-                    style:
-                        const TextStyle(fontSize: 11, color: Colors.grey)),
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
                 const SizedBox(height: 1),
                 Text(value,
                     style: const TextStyle(
@@ -1158,9 +1255,7 @@ class _CourtHeroImage extends StatelessWidget {
     final imageUrl = court.imageUrl;
     if (imageUrl != null && imageUrl.isNotEmpty) {
       return Stack(fit: StackFit.expand, children: [
-        Image.network(imageUrl,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _Fallback()),
+        Container(color: Colors.grey.shade300),
         Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -1181,11 +1276,7 @@ class _Fallback extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            colors: [
-              Color(0xFF0F2027),
-              Color(0xFF203A43),
-              Color(0xFF2C5364)
-            ],
+            colors: [Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -1193,8 +1284,7 @@ class _Fallback extends StatelessWidget {
         child: Center(
             child: Icon(Icons.sports_tennis,
                 size: 90,
-                color:
-                    ModernTheme.accentGreen.withValues(alpha: 0.7))),
+                color: ModernTheme.accentGreen.withValues(alpha: 0.7))),
       );
 }
 
@@ -1221,8 +1311,8 @@ class _ActionBtnState extends State<_ActionBtn>
     super.initState();
     _ctrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 110));
-    _scale = Tween(begin: 1.0, end: 0.95).animate(
-        CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
+    _scale = Tween(begin: 1.0, end: 0.95)
+        .animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
   }
 
   @override
@@ -1243,14 +1333,10 @@ class _ActionBtnState extends State<_ActionBtn>
         child: ScaleTransition(
           scale: _scale,
           child: Container(
-            padding:
-                const EdgeInsets.symmetric(vertical: 13, horizontal: 0),
+            padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 0),
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                  colors: [
-                    widget.color,
-                    widget.color.withValues(alpha: 0.75)
-                  ],
+                  colors: [widget.color, widget.color.withValues(alpha: 0.75)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight),
               borderRadius: BorderRadius.circular(12),
@@ -1261,20 +1347,18 @@ class _ActionBtnState extends State<_ActionBtn>
                     offset: const Offset(0, 4)),
               ],
             ),
-            child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(widget.icon, size: 18, color: Colors.white),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(widget.label,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                ]),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(widget.icon, size: 18, color: Colors.white),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(widget.label,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13),
+                    overflow: TextOverflow.ellipsis),
+              ),
+            ]),
           ),
         ),
       );

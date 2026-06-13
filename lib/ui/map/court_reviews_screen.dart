@@ -22,7 +22,6 @@ class _CourtReviewsScreenState extends State<CourtReviewsScreen> {
   int _myRating = 0;
   final _ctrl = TextEditingController();
   String? _myId;
-  String? _myName;
   double get _avgRating {
     if (_reviews.isEmpty) return 0;
     return _reviews.fold<double>(0, (s, r) => s + r.rating) / _reviews.length;
@@ -45,10 +44,7 @@ class _CourtReviewsScreenState extends State<CourtReviewsScreen> {
           .like('content', '$prefix%')
           .order('created_at', ascending: false);
 
-      final me = _myId != null
-          ? await _supabase.from('profiles').select('display_name').eq('id', _myId!).maybeSingle()
-          : null;
-      _myName = me?['display_name'] as String?;
+
 
       if (mounted) {
         setState(() {
@@ -224,7 +220,7 @@ class _ReviewCard extends StatelessWidget {
                     ? NetworkImage(review.photoUrl!) : null,
                 backgroundColor: ModernTheme.accentGreen.withValues(alpha: 0.15),
                 child: review.photoUrl == null
-                    ? Text(review.authorName[0].toUpperCase(),
+                    ? Text(review.authorName.isNotEmpty ? review.authorName[0].toUpperCase() : "?",
                         style: const TextStyle(color: ModernTheme.accentGreen,
                             fontWeight: FontWeight.bold))
                     : null,

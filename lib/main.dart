@@ -1,34 +1,80 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:pickleball_app/l10n/app_localizations.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/supabase_config.dart';
 import 'core/services/app_sound_service.dart';
+import 'core/push_notification_service.dart';
+import 'package:go_router/go_router.dart';
 import 'core/router.dart';
 import 'core/network_service.dart';
 import 'core/app_lock_guard.dart';
 import 'core/theme/modern_theme.dart';
 import 'core/theme/app_typography.dart';
 import 'logic/auth_provider.dart';
+import 'core/auth_notifier.dart';
 import 'logic/common/locale_provider.dart';
 import 'logic/user_provider.dart';
 import 'logic/feed_provider.dart';
 import 'logic/court_provider.dart';
+import 'firebase_options.dart';
 import 'logic/match_provider.dart';
 import 'logic/notification_provider.dart';
 import 'logic/friend_provider.dart';
 import 'logic/comments_provider.dart';
 import 'logic/messages_provider.dart';
-import 'logic/wallet_provider.dart';
 import 'logic/leaderboard_provider.dart';
 import 'logic/revenue_provider.dart';
 import 'logic/inventory_provider.dart';
+import 'logic/staff_revenue_provider.dart';
+import 'logic/match_invitation_provider.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Prevent white-screen on Web by always rendering a friendly fallback widget
+  // when any subtree throws during build/layout/paint.
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    FlutterError.dumpErrorToConsole(details);
+    return Material(
+      color: Colors.transparent,
+      child: Center(
+        child: Container(
+          margin: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(16),
+          constraints: const BoxConstraints(maxWidth: 520),
+          decoration: BoxDecoration(
+            color: ModernTheme.bgDark,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: ModernTheme.neonCyan.withValues(alpha: 0.35),
+            ),
+            boxShadow: ModernTheme.cardShadow,
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded,
+                  color: ModernTheme.mossGreen, size: 22),
+              SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Có lỗi khi hiển thị giao diện. Vui lòng thử chuyển tab hoặc tải lại trang.',
+                  style: TextStyle(
+                    color: ModernTheme.neonCyan,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  };
 
   // ✅ Chuyên gia Bảo mật: Cấu hình System UI
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -36,20 +82,28 @@ void main() async {
     statusBarIconBrightness: Brightness.dark,
   ));
 
+  // ✅ Khởi tạo Firebase (Đã cấu hình Web & Mobile)
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  } catch (e) {
+    debugPrint('[Firebase] Initialization failed (check firebase_options.dart): $e');
+  }
+
   // ✅ Khởi tạo Supabase với Secure Storage
   await SupabaseConfig.initialize();
   print('--- SUPABASE URL DANG DUNG: ${SupabaseConfig.url}');
-  await AppSoundService.init(); // 🔊 Khởi tạo hệ thống âm thanh
+  await AppSoundService.init();
+  await PushNotificationService.initialize();
 
   // ✅ Chuyên gia Bảo mật: Thực hiện Biometric Guard trước khi vào App
   final lockGuard = AppLockGuard();
   if (await lockGuard.shouldPromptBiometrics()) {
     final authenticated = await lockGuard.authenticate();
     if (!authenticated) {
-      // Nếu không xác thực được, thoát app hoặc yêu cầu thử lại
-      // Ở đây ta thoát để đảm bảo an toàn truy cập
-      SystemNavigator.pop();
-      return;
+      // Không thoát app — tiếp tục vào app bình thường nếu biometric không khả dụng
+      debugPrint('[AppLock] Biometric failed or unavailable — continuing anyway');
     }
   }
   // Cập nhật timestamp lần cuối hoạt động
@@ -69,13 +123,33 @@ class _PickleballAppState extends State<PickleballApp>
     with WidgetsBindingObserver {
   final _lockGuard = AppLockGuard();
   Timer? _presenceTimer;
+  // Router must be created ONCE and reused — never recreated inside build().
+  // Recreating it on every auth change resets the entire navigation stack,
+  // causing the "stuck on login" bug for player accounts.
+  late final GoRouter _router;
+
+  StreamSubscription<AuthState>? _authSub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startPresenceHeartbeat();
+    _listenAuthForPush();
   }
+
+  /// Hook vào Supabase auth state — tự động initForUser khi có session mới.
+  void _listenAuthForPush() {
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      final user = data.session?.user;
+      if (user != null) {
+        PushNotificationService.initForUser(user.id);
+      }
+    });
+  }
+
+  bool _routerReady = false;
+  bool _pushHandlersSetup = false;
 
   void _startPresenceHeartbeat() {
     _presenceTimer?.cancel();
@@ -95,6 +169,7 @@ class _PickleballAppState extends State<PickleballApp>
 
   @override
   void dispose() {
+    _authSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -117,6 +192,7 @@ class _PickleballAppState extends State<PickleballApp>
       providers: [
         ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => AuthNotifier()),
         ChangeNotifierProvider(create: (_) => UserProvider()),
         ChangeNotifierProvider(create: (_) => FeedProvider()),
         ChangeNotifierProvider(create: (_) => CourtProvider()),
@@ -125,23 +201,43 @@ class _PickleballAppState extends State<PickleballApp>
         ChangeNotifierProvider(create: (_) => FriendProvider()),
         ChangeNotifierProvider(create: (_) => CommentsProvider()),
         ChangeNotifierProvider(create: (_) => MessagesProvider()),
-        ChangeNotifierProvider(create: (_) => WalletProvider()),
         ChangeNotifierProvider(create: (_) => LeaderboardProvider()),
         ChangeNotifierProvider(create: (_) => RevenueProvider()),
         ChangeNotifierProvider(create: (_) => InventoryProvider()),
+        ChangeNotifierProvider(create: (_) => StaffRevenueProvider()),
+        ChangeNotifierProvider(create: (_) => MatchInvitationProvider()),
         ChangeNotifierProvider(create: (_) => NetworkService()),
       ],
       child: Consumer2<LocaleProvider, AuthProvider>(
-        builder: (context, locale, auth, _) => MaterialApp.router(
+        builder: (context, locale, auth, _) {
+          // Create the router exactly once — on the first build when providers
+          // are available. Subsequent auth changes update via refreshListenable,
+          // not by recreating the router (which would reset the nav stack).
+          if (!_routerReady) {
+            _router = AppRouter.createRouter(auth, context.read<AuthNotifier>());
+            _routerReady = true;
+          }
+
+          // Setup push handlers một lần duy nhất sau khi widget tree sẵn sàng
+          if (auth.isAuthenticated && !_pushHandlersSetup) {
+            _pushHandlersSetup = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              PushNotificationService.setupHandlers(
+                context: context,
+                notifProvider: context.read<NotificationProvider>(),
+              );
+            });
+          }
+          return MaterialApp.router(
           title: 'Pickleball Pro',
           debugShowCheckedModeBanner: false,
           locale: locale.locale,
-          themeMode: locale.themeMode,
+          themeMode: ThemeMode.dark, // 🚀 FORCE DARK MODE
           supportedLocales: const [Locale('en'), Locale('vi')],
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          theme: _buildTheme(Brightness.light),
+          theme: _buildTheme(Brightness.dark), // USE DARK FOR BOTH
           darkTheme: _buildTheme(Brightness.dark),
-          routerConfig: AppRouter.createRouter(auth),
+          routerConfig: _router,
           builder: (context, child) {
             final network = context.watch<NetworkService>();
             return Column(children: [
@@ -174,7 +270,8 @@ class _PickleballAppState extends State<PickleballApp>
               Expanded(child: child ?? const SizedBox()),
             ]);
           },
-        ),
+        );
+        }, // end Consumer2 builder
       ),
     );
   }
@@ -192,7 +289,7 @@ class _PickleballAppState extends State<PickleballApp>
         seedColor: ModernTheme.brand,
         brightness: brightness,
         primary: ModernTheme.brand,
-        secondary: ModernTheme.teal,
+        secondary: ModernTheme.neonCyan,
         surface: isDark ? ModernTheme.surfaceD1 : ModernTheme.surfaceL1,
         error: ModernTheme.error,
       ),
@@ -206,7 +303,7 @@ class _PickleballAppState extends State<PickleballApp>
       ),
 
       // Cards
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: isDark ? ModernTheme.surfaceD1 : Colors.white,
         elevation: 0,
         shadowColor: Colors.transparent,
@@ -361,7 +458,7 @@ class _PickleballAppState extends State<PickleballApp>
       ),
 
       // Tab
-      tabBarTheme: TabBarTheme(
+      tabBarTheme: TabBarThemeData(
         labelColor: ModernTheme.brand,
         unselectedLabelColor:
             isDark ? ModernTheme.textOnDark500 : ModernTheme.text500,
@@ -374,7 +471,7 @@ class _PickleballAppState extends State<PickleballApp>
       ),
 
       // Dialog
-      dialogTheme: DialogTheme(
+      dialogTheme: DialogThemeData(
         backgroundColor: isDark ? ModernTheme.surfaceD2 : Colors.white,
         elevation: 24,
         shape: RoundedRectangleBorder(

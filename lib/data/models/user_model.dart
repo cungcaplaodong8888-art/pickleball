@@ -1,5 +1,3 @@
-enum UserRole { player, owner, admin, staff }
-
 class AppUser {
   final String id;
   final String email;
@@ -10,7 +8,7 @@ class AppUser {
   final int wins;
   final int matchesPlayed;
   final bool isAdmin;
-  final UserRole role;
+  final String role;
   final DateTime? createdAt;
   final int loyaltyPoints;
   final bool isVerified;
@@ -29,7 +27,7 @@ class AppUser {
     this.wins = 0,
     this.matchesPlayed = 0,
     this.isAdmin = false,
-    this.role = UserRole.player,
+    this.role = 'player',
     this.createdAt,
     this.loyaltyPoints = 0,
     this.isVerified = false,
@@ -54,7 +52,7 @@ class AppUser {
   // role is stored in auth.users metadata, not profiles
   factory AppUser.fromJson(Map<String, dynamic> json) {
     // Helper để parse int an toàn từ num/int/double/String
-    int _parseInt(dynamic v, int fallback) {
+    int parseInt(dynamic v, int fallback) {
       if (v == null) return fallback;
       if (v is int) return v;
       if (v is double) return v.toInt();
@@ -68,19 +66,16 @@ class AppUser {
       email:        json['email'] as String? ?? '',
       displayName:  json['display_name'] as String? ?? 'User',
       photoUrl:     json['avatar_url'] as String?,
-      eloRating:    _parseInt(json['elo_rating'], 1000),
-      xpTotal:      _parseInt(json['xp_total'] ?? json['elo_rating'], 0),
-      wins:         _parseInt(json['wins'], 0),
-      matchesPlayed: _parseInt(json['matches_played'], 0),
+      eloRating:    parseInt(json['elo_rating'], 1000),
+      xpTotal:      parseInt(json['xp_total'] ?? json['elo_rating'], 0),
+      wins:         parseInt(json['wins'] ?? json['trận thắng'], 0),
+      matchesPlayed: parseInt(json['matches_played'], 0),
       isAdmin:      json['is_admin'] as bool? ?? false,
-      role: UserRole.values.firstWhere(
-        (e) => e.name == ((json['role'] as String?) ?? 'player').trim().toLowerCase(),
-        orElse: () => UserRole.player,
-      ),
+      role: (json['role'] as String?)?.trim().toLowerCase() ?? 'player',
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString())
           : null,
-      loyaltyPoints: _parseInt(json['loyalty_points'], 0),
+      loyaltyPoints: parseInt(json['loyalty_points'], 0),
       isVerified:      json['is_verified']      as bool? ?? false,
       isApplyingOwner: json['is_applying_owner'] as bool? ?? false,
       phoneNumber:     json['phone']             as String?,
@@ -100,10 +95,11 @@ class AppUser {
         'avatar_url':     photoUrl,
         'elo_rating':     eloRating,
         'xp_total':       xpTotal,
-        'wins':           wins,
+        'wins':           wins, // Primary column
+        'trận thắng':     wins, // TODO: Remove in Phase 3
         'matches_played': matchesPlayed,
         'is_admin':       isAdmin,
-        'role':           role.name,
+        'role':           role,
         'loyalty_points': loyaltyPoints,
         'is_verified':       isVerified,
         'is_applying_owner': isApplyingOwner,
@@ -124,6 +120,7 @@ class AppUser {
     String? phoneNumber,
     String? managedById,
     bool? isActive,
+    String? role,
   }) =>
       AppUser(
         id: id,
@@ -134,7 +131,7 @@ class AppUser {
         wins: wins ?? this.wins,
         matchesPlayed: matchesPlayed ?? this.matchesPlayed,
         isAdmin: isAdmin,
-        role: role,
+        role: role ?? this.role,
         createdAt: createdAt,
         loyaltyPoints: loyaltyPoints ?? this.loyaltyPoints,
         isVerified: isVerified ?? this.isVerified,

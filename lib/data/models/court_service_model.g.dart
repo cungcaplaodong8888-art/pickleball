@@ -8,25 +8,25 @@ part of 'court_service_model.dart';
 
 CourtService _$CourtServiceFromJson(Map<String, dynamic> json) => CourtService(
       id: json['id'] as String,
-      courtId: json['courtId'] as String,
+      courtId: json['court_id'] as String,
       name: json['name'] as String,
       price: (json['price'] as num).toDouble(),
       unit: json['unit'] as String,
       description: json['description'] as String?,
-      isActive: json['isActive'] as bool,
-      createdAt: json['createdAt'] == null
+      isActive: json['is_active'] as bool,
+      createdAt: json['created_at'] == null
           ? null
-          : DateTime.parse(json['createdAt'] as String),
+          : DateTime.parse(json['created_at'] as String),
     );
 
 Map<String, dynamic> _$CourtServiceToJson(CourtService instance) =>
     <String, dynamic>{
       'id': instance.id,
-      'courtId': instance.courtId,
+      'court_id': instance.courtId,
       'name': instance.name,
       'price': instance.price,
       'unit': instance.unit,
       'description': instance.description,
-      'isActive': instance.isActive,
-      'createdAt': instance.createdAt?.toIso8601String(),
+      'is_active': instance.isActive,
+      'created_at': instance.createdAt?.toIso8601String(),
     };

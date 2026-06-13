@@ -54,7 +54,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   void dispose() {
-    for (final c in _animCtrls) c.dispose();
+    for (final c in _animCtrls) {
+      c.dispose();
+    }
     _controller.dispose();
     super.dispose();
   }

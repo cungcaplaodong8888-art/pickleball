@@ -40,8 +40,9 @@ class UserProvider extends ChangeNotifier {
     try {
       final data = await _supabase
           .from('profiles')
-          .select('id, display_name, avatar_url, elo_rating, xp_total, wins, matches_played, role, is_verified, loyalty_points, created_at, phone')
-          .order('created_at', ascending: false)
+          .select(
+              'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at')
+          .order('updated_at', ascending: false)
           .range(_nextOffset, _nextOffset + _pageSize - 1);
 
       final incoming = (data as List).map((j) => AppUser.fromJson(j)).toList();
@@ -76,7 +77,8 @@ class UserProvider extends ChangeNotifier {
     try {
       final data = await _supabase
           .from('profiles')
-          .select('id, display_name, avatar_url, elo_rating, wins, matches_played')
+          .select(
+              'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at')
           .ilike('display_name', '%${query.trim()}%')
           .limit(30);
       _searchResults = (data as List).map((j) => AppUser.fromJson(j)).toList();
@@ -89,14 +91,19 @@ class UserProvider extends ChangeNotifier {
   }
 
   Future<void> loadCurrentUser(String userId) async {
+    if (userId.trim().isEmpty) return;
     try {
       final data = await _supabase
           .from('profiles')
-          .select()
+          .select(
+              'id, display_name, avatar_url, elo_rating, wins, phone, skill_level, updated_at')
           .eq('id', userId)
           .maybeSingle();
       if (data != null) {
-        _currentUser = AppUser.fromJson(data);
+        _currentUser = AppUser.fromJson({
+          ...data,
+          'email': _supabase.auth.currentUser?.email ?? '',
+        });
         notifyListeners();
       }
     } catch (e) {

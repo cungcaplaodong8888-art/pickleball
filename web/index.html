@@ -32,10 +32,29 @@
 
   <title>pickleball_app</title>
   <link rel="manifest" href="manifest.json">
-  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDLIXh_cybAEbRbXgKglPOmhwvwIufTYFA"></script>
 </head>
 
 <body>
+  <script>
+    // Remove stale Firebase messaging workers that can hijack the root scope
+    // and interfere with Flutter web updates/network requests.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations()
+        .then((registrations) => {
+          for (const registration of registrations) {
+            const scriptUrl =
+              registration.active?.scriptURL ||
+              registration.waiting?.scriptURL ||
+              registration.installing?.scriptURL ||
+              '';
+            if (scriptUrl.includes('firebase-messaging-sw.js')) {
+              registration.unregister().catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 

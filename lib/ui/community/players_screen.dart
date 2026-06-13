@@ -29,11 +29,11 @@ class _PlayersScreenState extends State<PlayersScreen> {
   List<AppUser> _searchResults = [];
   bool _loading = true;
   bool _searching = false;
-  String _rankFilter = 'All';
+  String _rankFilter = 'Tất cả';
   String _query = '';
   _SortBy _sortBy = _SortBy.elo;
 
-  static const _ranks = ['All', 'Diamond', 'Platinum', 'Gold', 'Silver', 'Bronze'];
+  static const _ranks = ['Tất cả', 'Diamond', 'Platinum', 'Gold', 'Silver', 'Bronze'];
 
   @override
   void initState() {
@@ -95,10 +95,12 @@ class _PlayersScreenState extends State<PlayersScreen> {
           .ilike('display_name', '%$q%')
           .order('elo_rating', ascending: false)
           .limit(50);
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         _searchResults = (data as List).map((j) => AppUser.fromJson(j)).toList();
         _searching = false;
       });
+      }
     } catch (e) {
       if (mounted) setState(() => _searching = false);
     }
@@ -109,7 +111,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
     var base = _query.trim().isNotEmpty ? _searchResults : _allPlayers;
     base = base.where((p) {
       if (p.id == myId) return false;
-      return _rankFilter == 'All' || p.rankTitle == _rankFilter;
+      return _rankFilter == 'Tất cả' || p.rankTitle == _rankFilter;
     }).toList();
     // Sort
     switch (_sortBy) {
@@ -138,7 +140,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
             backgroundColor: isDark ? const Color(0xFF111827) : Colors.white,
             foregroundColor: isDark ? Colors.white : ModernTheme.textPremiumDark,
             elevation: 0,
-            title: const Text('Players',
+            title: const Text('Người chơi',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
             actions: [
               // Leaderboard
@@ -152,14 +154,14 @@ class _PlayersScreenState extends State<PlayersScreen> {
               PopupMenuButton<_SortBy>(
                 icon: Icon(Icons.sort_rounded,
                     color: isDark ? Colors.white70 : ModernTheme.textPremiumGray),
-                tooltip: 'Sort by',
+                tooltip: 'Sắp xếp',
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 onSelected: (v) => setState(() => _sortBy = v),
                 itemBuilder: (_) => [
-                  _sortItem(_SortBy.elo, 'ELO Rating', Icons.trending_up_rounded, _sortBy),
-                  _sortItem(_SortBy.wins, 'Most Wins', Icons.emoji_events_outlined, _sortBy),
-                  _sortItem(_SortBy.matches, 'Most Matches', Icons.sports_tennis_outlined, _sortBy),
-                  _sortItem(_SortBy.name, 'Name (A–Z)', Icons.sort_by_alpha_rounded, _sortBy),
+                  _sortItem(_SortBy.elo, 'Điểm ELO', Icons.trending_up_rounded, _sortBy),
+                  _sortItem(_SortBy.wins, 'Thắng nhiều nhất', Icons.emoji_events_outlined, _sortBy),
+                  _sortItem(_SortBy.matches, 'Chơi nhiều nhất', Icons.sports_tennis_outlined, _sortBy),
+                  _sortItem(_SortBy.name, 'Tên (A–Z)', Icons.sort_by_alpha_rounded, _sortBy),
                 ],
               ),
               const SizedBox(width: 4),
@@ -176,7 +178,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                     style: TextStyle(color: ModernTheme.text(context)),
                     onChanged: _onSearch,
                     decoration: InputDecoration(
-                      hintText: 'Search players by name…',
+                      hintText: 'Tìm người chơi theo tên…',
                       prefixIcon: _searching
                           ? const Padding(
                               padding: EdgeInsets.all(12),
@@ -212,7 +214,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                       return Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: AppChip(
-                          label: rs != null ? '${rs.icon} $r' : 'All',
+                          label: rs != null ? '${rs.icon} $r' : 'Tất cả',
                           selected: sel,
                           selectedColor: rs?.color ?? ModernTheme.accentGreen,
                           onTap: () => setState(() => _rankFilter = r),
@@ -233,8 +235,8 @@ class _PlayersScreenState extends State<PlayersScreen> {
                     Icon(Icons.person_search_rounded, size: 64, color: Colors.grey.shade300),
                     const SizedBox(height: 14),
                     Text(_query.isNotEmpty
-                            ? 'No players found for "$_query"'
-                            : 'No players yet.',
+                            ? 'Không tìm thấy người chơi nào cho "$_query"'
+                            : 'Chưa có người chơi nào.',
                         style: const TextStyle(color: Colors.grey, fontSize: 15)),
                   ]))
                 : RefreshIndicator(
@@ -247,7 +249,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                         if (i == list.length) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 8, bottom: 20),
-                            child: Center(child: Text('${list.length} players',
+                            child: Center(child: Text('${list.length} người chơi',
                                 style: TextStyle(color: Colors.grey.shade400, fontSize: 12))),
                           );
                         }
@@ -268,8 +270,8 @@ class _PlayersScreenState extends State<PlayersScreen> {
                             final ok = await fp.sendRequest(myId, p.id);
                             if (ctx.mounted) {
                               ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-                                content: Text(ok ? '✅ Friend request sent to ${p.displayName}!'
-                                    : 'Already friends or request pending.'),
+                                content: Text(ok ? '✅ Đã gửi lời mời kết bạn đến ${p.displayName}!'
+                                    : 'Đã là bạn hoặc đang chờ xử lý.'),
                                 behavior: SnackBarBehavior.floating,
                               ));
                             }
@@ -325,8 +327,8 @@ class _PlayerTile extends StatelessWidget {
 
   String get _sortStat {
     switch (sortBy) {
-      case _SortBy.wins:    return '${player.wins} wins';
-      case _SortBy.matches: return '${player.matchesPlayed} matches';
+      case _SortBy.wins:    return '${player.wins} trận thắng';
+      case _SortBy.matches: return '${player.matchesPlayed} trận đấu';
       case _SortBy.name:    return '${player.eloRating} ELO';
       default:              return '${player.wins}W · ${player.matchesPlayed}M';
     }
@@ -420,7 +422,7 @@ class _PlayerTile extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
                         ),
-                        child: const Text('Pending',
+                        child: const Text('Đang chờ',
                             style: TextStyle(color: Colors.orange, fontSize: 10,
                                 fontWeight: FontWeight.w700)))
                     : GestureDetector(

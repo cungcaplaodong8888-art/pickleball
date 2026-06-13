@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -10,10 +10,17 @@ import '../../logic/auth_provider.dart';
 class OwnerStaffManagementScreen extends StatefulWidget {
   const OwnerStaffManagementScreen({super.key});
 
+  @override
+  State<OwnerStaffManagementScreen> createState() =>
+      _OwnerStaffManagementScreenState();
+}
+
+class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen> {
+  final _supabase = Supabase.instance.client;
   Future<String> _requireAccessToken() async {
     final accessToken = _supabase.auth.currentSession?.accessToken;
     if (accessToken == null || accessToken.isEmpty) {
-      throw Exception('PhiÃªn Ä‘Äƒng nháº­p Ä‘Ã£ háº¿t háº¡n. HÃ£y Ä‘Äƒng nháº­p láº¡i.');
+      throw Exception('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
     }
     return accessToken;
   }
@@ -38,24 +45,17 @@ class OwnerStaffManagementScreen extends StatefulWidget {
       },
     );
 
-    if ((response.status ?? 500) != 200) {
-      throw Exception('Lá»—i tá»« há»‡ thá»‘ng: ${response.data}');
+    if (response.status != 200) {
+      throw Exception('Lỗi từ hệ thống: ${response.data}');
     }
   }
 
-  @override
-  State<OwnerStaffManagementScreen> createState() =>
-      _OwnerStaffManagementScreenState();
-}
-
-class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen> {
-  final _supabase = Supabase.instance.client;
   static const int _maxStaff = 5;
   static const List<Map<String, String>> _permissionOptions = [
-    {'key': 'can_manage_courts', 'label': 'Quáº£n lÃ½ sÃ¢n'},
-    {'key': 'can_manage_bookings', 'label': 'Duyá»‡t/Há»§y lá»‹ch'},
+    {'key': 'can_manage_courts', 'label': 'Quản lý sân'},
+    {'key': 'can_manage_bookings', 'label': 'Duyệt/Hủy lịch'},
     {'key': 'can_view_revenue', 'label': 'Xem doanh thu'},
-    {'key': 'can_check_in', 'label': 'QuÃ©t mÃ£ Check-in'},
+    {'key': 'can_check_in', 'label': 'Quét mã Check-in'},
   ];
   List<Map<String, dynamic>> _staff = [];
   bool _loading = true;
@@ -72,8 +72,8 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
   }
 
   String get _quotaLabel {
-    if (_reachedStaffLimit) return 'ÄÃ£ dÃ¹ng $_maxStaff/$_maxStaff suáº¥t nhÃ¢n sá»±';
-    return 'CÃ²n $_remainingSlots/$_maxStaff suáº¥t nhÃ¢n sá»±';
+    if (_reachedStaffLimit) return 'Đã dùng $_maxStaff/$_maxStaff suất nhân sự';
+    return 'Còn $_remainingSlots/$_maxStaff suất nhân sự';
   }
 
   @override
@@ -103,7 +103,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
       if (!mounted) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('KhÃ´ng táº£i Ä‘Æ°á»£c danh sÃ¡ch nhÃ¢n sá»±: $e')),
+        SnackBar(content: Text('Không tải được danh sách nhân sự: $e')),
       );
     }
   }
@@ -118,7 +118,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocalState) => AlertDialog(
-          title: const Text('ThÃªm nhÃ¢n sá»± má»›i'),
+          title: const Text('Thêm nhân sự mới'),
           content: Form(
             key: formKey,
             child: SizedBox(
@@ -129,11 +129,11 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                   TextFormField(
                     controller: nameCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'TÃªn nhÃ¢n viÃªn',
+                      labelText: 'Tên nhân viên',
                       prefixIcon: Icon(Icons.badge_outlined),
                     ),
                     validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'Nháº­p tÃªn nhÃ¢n viÃªn' : null,
+                        v == null || v.trim().isEmpty ? 'Nhập tên nhân viên' : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -143,8 +143,8 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                       prefixIcon: Icon(Icons.email_outlined),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Nháº­p email';
-                      if (!v.contains('@')) return 'Email khÃ´ng há»£p lá»‡';
+                      if (v == null || v.trim().isEmpty) return 'Nhập email';
+                      if (!v.contains('@')) return 'Email không hợp lệ';
                       return null;
                     },
                   ),
@@ -153,12 +153,12 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                     controller: passCtrl,
                     obscureText: true,
                     decoration: const InputDecoration(
-                      labelText: 'Máº­t kháº©u',
+                      labelText: 'Mật khẩu',
                       prefixIcon: Icon(Icons.lock_outline),
                     ),
                     validator: (v) {
                       if (v == null || v.length < 6) {
-                        return 'Máº­t kháº©u tá»‘i thiá»ƒu 6 kÃ½ tá»±';
+                        return 'Mật khẩu tối thiểu 6 ký tự';
                       }
                       return null;
                     },
@@ -170,7 +170,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
           actions: [
             TextButton(
               onPressed: _creating ? null : () => Navigator.pop(ctx),
-              child: const Text('Há»§y'),
+              child: const Text('Hủy'),
             ),
             FilledButton(
               onPressed: _creating
@@ -182,7 +182,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                       if (_reachedStaffLimit) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Báº¡n Ä‘Ã£ Ä‘áº¡t giá»›i háº¡n tá»‘i Ä‘a 5 nhÃ¢n viÃªn.'),
+                            content: Text('Bạn đã đạt giới hạn tối đa 5 nhân viên.'),
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -191,7 +191,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                       final accessToken =
                           _supabase.auth.currentSession?.accessToken;
                       if (accessToken == null || accessToken.isEmpty) {
-                        throw Exception('PhiÃªn Ä‘Äƒng nháº­p Ä‘Ã£ háº¿t háº¡n. HÃ£y Ä‘Äƒng nháº­p láº¡i.');
+                        throw Exception('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
                       }
                       final tokenParts = accessToken.split('.');
                       final encodedPayload =
@@ -242,16 +242,17 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                           },
                         );
 
-                        if (!mounted) return;
-                        if ((response.status ?? 500) >= 400) {
-                          throw response.data ?? 'Edge Function create-staff-user lá»—i';
+                        if (!mounted || !ctx.mounted) return;
+                        if (response.status >= 400) {
+                          throw response.data ?? 'Edge Function create-staff-user lỗi';
                         }
 
                         Navigator.pop(ctx);
                         await _loadStaff();
+                        if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('ÄÃ£ táº¡o tÃ i khoáº£n nhÃ¢n sá»±.'),
+                            content: Text('Đã tạo tài khoản nhân sự.'),
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -260,8 +261,8 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'KhÃ´ng táº¡o Ä‘Æ°á»£c tÃ i khoáº£n staff: $e\n'
-                              'Cáº§n deploy Edge Function "create-staff-user" báº±ng service role.',
+                              'Không tạo được tài khoản staff: $e\n'
+                              'Cần deploy Edge Function "create-staff-user" bằng service role.',
                             ),
                             behavior: SnackBarBehavior.floating,
                           ),
@@ -272,7 +273,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                         }
                       }
                     },
-              child: const Text('XÃ¡c nháº­n'),
+              child: const Text('Xác nhận'),
             ),
           ],
         ),
@@ -415,7 +416,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                     staffId: staffId,
                     permissions: selected.toList(),
                   );
-                  if (!mounted) return;
+                  if (!mounted || !ctx.mounted) return;
                   Navigator.pop(ctx);
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
@@ -478,7 +479,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
     return Scaffold(
       backgroundColor: ModernTheme.ivory,
       appBar: AppBar(
-        title: const Text('NhÃ¢n sá»± cá»§a tÃ´i'),
+        title: const Text('Nhân sự của tôi'),
         backgroundColor: ModernTheme.ivory,
         foregroundColor: ModernTheme.mossGreen,
         elevation: 0,
@@ -486,7 +487,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
           IconButton(
             onPressed: _loadStaff,
             icon: const Icon(Icons.refresh),
-            tooltip: 'Táº£i láº¡i',
+            tooltip: 'Tải lại',
           ),
         ],
       ),
@@ -496,7 +497,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
             _reachedStaffLimit ? Colors.grey.shade400 : ModernTheme.mossGreen,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.person_add_alt_1),
-        label: const Text('ThÃªm nhÃ¢n sá»± má»›i'),
+        label: const Text('Thêm nhân sự mới'),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -513,7 +514,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                         const SizedBox(height: 12),
                         const Center(
                           child: Text(
-                            'ChÆ°a cÃ³ nhÃ¢n sá»± nÃ o.',
+                            'Chưa có nhân sự nào.',
                             style: TextStyle(color: Colors.grey),
                           ),
                         ),
@@ -561,7 +562,7 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                                             children: [
                                               Text(
                                                 item['display_name'] as String? ??
-                                                    'NhÃ¢n sá»±',
+                                                    'Nhân sự',
                                                 style: const TextStyle(
                                                   fontWeight: FontWeight.w700,
                                                   fontSize: 16,
@@ -591,8 +592,8 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                                           ),
                                           child: Text(
                                             isActive
-                                                ? 'Äang hoáº¡t Ä‘á»™ng'
-                                                : 'Táº¡m dá»«ng',
+                                                ? 'Đang hoạt động'
+                                                : 'Tạm dừng',
                                             style: TextStyle(
                                               color: isActive
                                                   ? Colors.green.shade700
@@ -607,10 +608,10 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                                     const SizedBox(height: 12),
                                     if ((item['phone'] as String?)?.isNotEmpty ==
                                         true)
-                                      Text('SÄT: ${item['phone']}'),
+                                      Text('SĐT: ${item['phone']}'),
                                     if (createdAt.isNotEmpty)
                                       Text(
-                                        'NgÃ y táº¡o: $createdAt',
+                                        'Ngày tạo: $createdAt',
                                         style: const TextStyle(
                                             color: Colors.grey),
                                       ),
@@ -631,14 +632,14 @@ class _OwnerStaffManagementScreenState extends State<OwnerStaffManagementScreen>
                                               ? Icons.pause_circle_outline
                                               : Icons.play_circle_outline),
                                           label: Text(isActive
-                                              ? 'Táº¡m dá»«ng'
-                                              : 'KÃ­ch hoáº¡t'),
+                                              ? 'Tạm dừng'
+                                              : 'Kích hoạt'),
                                         ),
                                         OutlinedButton.icon(
                                           onPressed: () => _deleteStaff(item),
                                           icon:
                                               const Icon(Icons.delete_outline),
-                                          label: const Text('XÃ³a'),
+                                          label: const Text('Xóa'),
                                           style: OutlinedButton.styleFrom(
                                             foregroundColor: Colors.red,
                                             side: const BorderSide(

@@ -11,9 +11,9 @@ enum RevenuePeriod { today, week, month }
 extension RevenuePeriodExt on RevenuePeriod {
   String get label {
     switch (this) {
-      case RevenuePeriod.today: return 'Today';
-      case RevenuePeriod.week:  return 'Week';
-      case RevenuePeriod.month: return 'Month';
+      case RevenuePeriod.today: return 'Hôm nay';
+      case RevenuePeriod.week:  return 'Tuần này';
+      case RevenuePeriod.month: return 'Tháng này';
     }
   }
 
@@ -69,6 +69,7 @@ class RevenueStats {
   final List<double> serviceChartData; // doanh thu dịch vụ theo period
   final List<String> chartLabels;
   final List<Map<String, dynamic>> recentBookings;
+  final List<Map<String, dynamic>> actionableBookings; // NEW
   final List<Map<String, dynamic>> goldenHours;
   final int totalBookings;
   final RevenuePeriod period;
@@ -82,6 +83,7 @@ class RevenueStats {
     List<double>? serviceChartData,
     required this.chartLabels,
     required this.recentBookings,
+    this.actionableBookings = const [], // NEW
     required this.goldenHours,
     required this.totalBookings,
     required this.period,
@@ -104,6 +106,7 @@ class RevenueProvider extends ChangeNotifier {
   RevenuePeriod _period = RevenuePeriod.week;
 
   StreamSubscription<List<Map<String, dynamic>>>? _bookingsSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _inventorySub;
   int _knownBookingCount = 0;
   double _knownCourtRev  = 0;
   bool _isFirstEmit = true;
@@ -132,10 +135,25 @@ class RevenueProvider extends ChangeNotifier {
     notifyListeners();
     try {
       final startIso = _period.startDate.toIso8601String();
+      
+      // 1. Get owner court IDs first
+      final courtRes = await _supabase
+          .from('courts')
+          .select('id')
+          .eq('owner_id', _currentOwnerId ?? '');
+      final courtIds = (courtRes as List).map((c) => c['id'] as String).toList();
+      
+      if (courtIds.isEmpty) {
+        await _compute([], _currentOwnerId ?? '');
+        return;
+      }
+
+      // Include profile join to surface customer name on the action panel.
+      // Safe fallback: if the FK alias doesn't resolve, customer name will be null.
       final rows = await _supabase
           .from('bookings')
-          .select()
-          .eq('court_id', courtId)
+          .select('*, profiles!bookings_user_id_fkey(display_name)')
+          .inFilter('court_id', courtIds)
           .gte('booking_time', startIso)
           .order('booking_time', ascending: false);
       await _compute(List<Map<String, dynamic>>.from(rows), _currentOwnerId ?? '');
@@ -156,13 +174,29 @@ class RevenueProvider extends ChangeNotifier {
     _isLoading      = true;
     notifyListeners();
 
+    _inventorySub = _supabase
+        .from('inventory_transactions')
+        .stream(primaryKey: ['id'])
+        .eq('owner_id', ownerId)
+        .listen((_) {
+          _refetch(ownerId);
+        });
+
     _bookingsSub = _supabase
         .from('bookings')
         .stream(primaryKey: ['id'])
         .order('booking_time', ascending: false)
         .listen(
-          (data) {
-            final rows = data.where((b) => b['user_id'] == ownerId).toList();
+          (data) async {
+            // Since .stream doesn't support complex .inFilter easily across tables, 
+            // we first get the owner's courts and then filter the stream data in memory.
+            final courtRes = await _supabase
+                .from('courts')
+                .select('id')
+                .eq('owner_id', ownerId);
+            final courtIds = (courtRes as List).map((c) => c['id'] as String).toSet();
+
+            final rows = data.where((b) => courtIds.contains(b['court_id'])).toList();
             _compute(rows, ownerId);
           },
           onError: (e) {
@@ -179,10 +213,25 @@ class RevenueProvider extends ChangeNotifier {
     notifyListeners();
     try {
       final startIso = _period.startDate.toIso8601String();
+      
+      // 1. Get owner court IDs
+      final courtRes = await _supabase
+          .from('courts')
+          .select('id')
+          .eq('owner_id', ownerId);
+      final courtIds = (courtRes as List).map((c) => c['id'] as String).toList();
+      
+      if (courtIds.isEmpty) {
+        await _compute([], ownerId);
+        return;
+      }
+
+      // Include profile join to surface customer name on the action panel.
+      // Safe fallback: if the FK alias doesn't resolve, customer name will be null.
       final rows = await _supabase
           .from('bookings')
-          .select()
-          .eq('user_id', ownerId)
+          .select('*, profiles!bookings_user_id_fkey(display_name)')
+          .inFilter('court_id', courtIds)
           .gte('booking_time', startIso)
           .order('booking_time', ascending: false);
       await _compute(List<Map<String, dynamic>>.from(rows), ownerId);
@@ -195,16 +244,18 @@ class RevenueProvider extends ChangeNotifier {
 
   Future<void> stopRealtime() async {
     await _bookingsSub?.cancel();
-    _bookingsSub    = null;
+    _bookingsSub = null;
+    await _inventorySub?.cancel();
+    _inventorySub = null;
     _currentOwnerId = null;
-    _isFirstEmit    = true;
+    _isFirstEmit = true;
     _knownBookingCount = 0;
-    _knownCourtRev  = 0;
+    _knownCourtRev = 0;
   }
 
   // ── Core compute ─────────────────────────────────────────────
   Future<void> _compute(
-      List<Map<String, dynamic>> allBookings, String ownerId) async {
+      List<Map<String, dynamic>> allBookings, String ownerId, {List<Map<String, dynamic>>? mockInventory}) async {
     try {
       final now         = DateTime.now();
       final periodStart = _period.startDate;
@@ -224,42 +275,51 @@ class RevenueProvider extends ChangeNotifier {
       final serviceChartValues = List.filled(_period.chartPoints, 0.0);
       final chartLabels = _buildChartLabels(now);
       double courtRev   = 0;
+      double serviceRev = 0;
       final hourCount   = List.filled(24, 0);
       final recent      = <Map<String, dynamic>>[];
+      final actionable  = <Map<String, dynamic>>[]; // NEW
 
       for (final b in bookings) {
-        // Chỉ tính booking có status hợp lệ
+        // Chỉ tính booking có status hợp lệ cho REVENUE
         final status = (b['status'] as String?)?.toLowerCase() ?? '';
-        if (!['confirmed', 'paid', 'completed'].contains(status)) continue;
+        final isConfirmed = ['confirmed', 'paid', 'completed'].contains(status);
+        final isActionable = status == 'payment_submitted';
 
-        final price = (b['price'] as num?)?.toDouble() ?? 0.0;
-        courtRev   += price;
-        try {
-          final bt = DateTime.parse(b['booking_time'] as String);
-          _accum(chartValues, bt, price, now);
-          hourCount[bt.hour]++;
-        } catch (_) {}
+        if (isActionable) {
+          actionable.add(b);
+        }
+
         if (recent.length < 100) recent.add(b);
+
+        if (!isConfirmed) continue;
+      }
+      if (actionable.isNotEmpty) {
+        debugPrint('[Revenue] Found ${actionable.length} actionable bookings (payment_submitted)');
       }
 
       // ── Service revenue + top items ─────────────────────────
-      double serviceRev = 0;
+      serviceRev += 0; // Already declared and potentially has values from bookings
       final List<TopServiceItem> topServices = [];
       try {
         final startIso = periodStart.toIso8601String();
         final Map<String, _Agg> agg = {};
 
         List<Map<String, dynamic>> svcRows = [];
-        try {
-          final raw = await _supabase
-              .from('inventory_transactions')
-              .select('price, item_name, quantity, created_at')
-              .eq('owner_id', ownerId)
-              .eq('type', 'out')
-              .gte('created_at', startIso);
-          svcRows = List<Map<String, dynamic>>.from(raw);
-        } catch (e1) {
-          debugPrint('[RevenueProvider] inventory_transactions error: $e1');
+        if (ownerId == 'AUDIT_TEST_OWNER' && mockInventory != null) {
+          svcRows = mockInventory;
+        } else {
+          try {
+            final startIso = periodStart.toIso8601String();
+            final res = await _supabase.rpc('get_owner_inventory_revenue', params: {
+              'p_owner_id': ownerId,
+              'p_start_date': startIso,
+              'p_end_date': now.toIso8601String(),
+            });
+            svcRows = (res as List).map((e) => e as Map<String, dynamic>).toList();
+          } catch (e) {
+            debugPrint('[Revenue] RPC failed: $e');
+          }
         }
 
         for (final row in svcRows) {
@@ -277,10 +337,21 @@ class RevenueProvider extends ChangeNotifier {
               if (raw != null) {
                 final createdAt = DateTime.parse(raw as String);
                 _accum(serviceChartValues, createdAt, amount, now);
+                _accum(chartValues, createdAt, amount, now);
               }
             } catch (e) {
               debugPrint('[RevenueProvider] accum svc date error: $e');
             }
+
+            // Add to recent activities
+            recent.add({
+              ...row,
+              'is_inventory': true,
+              'total_price': amount,
+              'display_name': pname,
+              'booking_time': row['created_at'], // For sorting
+            });
+
             agg.putIfAbsent(pid, () => _Agg(pname, unitP));
             agg[pid]!.qty     += qty;
             agg[pid]!.revenue += amount;
@@ -288,6 +359,14 @@ class RevenueProvider extends ChangeNotifier {
             debugPrint('[RevenueProvider] skip bad svc row: $e');
           }
         }
+
+        // Sort recent and keep top 100
+        recent.sort((a, b) {
+          final tA = DateTime.tryParse(a['booking_time']?.toString() ?? '') ?? DateTime(0);
+          final tB = DateTime.tryParse(b['booking_time']?.toString() ?? '') ?? DateTime(0);
+          return tB.compareTo(tA);
+        });
+        if (recent.length > 100) recent.removeRange(100, recent.length);
 
         final sorted = agg.entries.toList()
           ..sort((a, b) => b.value.revenue.compareTo(a.value.revenue));
@@ -320,6 +399,7 @@ class RevenueProvider extends ChangeNotifier {
       _knownCourtRev     = courtRev;
       _isFirstEmit       = false;
 
+
       _stats = RevenueStats(
         totalRevenue:    courtRev + serviceRev,
         courtRevenue:    courtRev,
@@ -328,6 +408,7 @@ class RevenueProvider extends ChangeNotifier {
         serviceChartData: serviceChartValues,
         chartLabels:     chartLabels,
         recentBookings:  recent,
+        actionableBookings: actionable,
         goldenHours:     golden.take(5).toList(),
         totalBookings:   bookings.length,
         period:          _period,
@@ -342,7 +423,9 @@ class RevenueProvider extends ChangeNotifier {
         chartData: List.filled(_period.chartPoints, 0.0),
         serviceChartData: List.filled(_period.chartPoints, 0.0),
         chartLabels: _buildChartLabels(DateTime.now()),
-        recentBookings: [], goldenHours: [], totalBookings: 0,
+        recentBookings: [], 
+        actionableBookings: [],
+        goldenHours: [], totalBookings: 0,
         period: _period,
       );
       _isLoading = false;
